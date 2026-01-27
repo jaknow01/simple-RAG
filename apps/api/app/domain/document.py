@@ -49,6 +49,9 @@ class Document(Entity):
     content_hash: str = Field(..., min_length=32, max_length=128)
     size_bytes: int = Field(..., ge=0)
 
+    # Page count (for PDFs and multi-page documents)
+    page_count: int | None = Field(default=None, ge=0)
+
     # Storage path (relative to uploads directory)
     storage_path: str = Field(..., min_length=1)
 
@@ -74,6 +77,7 @@ class DocumentCreate(Entity):
     mime_type: str | None = None
     content_hash: str = Field(..., min_length=32, max_length=128)
     size_bytes: int = Field(..., ge=0)
+    page_count: int | None = Field(default=None, ge=0)
     storage_path: str = Field(..., min_length=1)
     metadata: dict[str, str | int | float | bool | list | dict] = Field(
         default_factory=dict

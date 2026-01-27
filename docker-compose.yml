@@ -1,6 +1,31 @@
 version: "3.9"
 
 services:
+  # Parser Service (DeepDoc)
+  parser:
+    build:
+      context: .
+      dockerfile: services/parser/Dockerfile
+    container_name: rag-parser
+    restart: unless-stopped
+    ports:
+      - "${PARSER_PORT:-8000}:8000"
+    volumes:
+      - parser_temp:/tmp/parser
+      - parser_models:/tmp/parser/models
+      - ./deepdoc:/app/deepdoc:ro
+    environment:
+      - DEVICE=${DEVICE:-cpu}
+      - PARALLEL_DEVICES=${PARALLEL_DEVICES:-0}
+      - HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}
+      - RAG_PROJECT_BASE=/app
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
   # PostgreSQL Database
   postgres:
     image: postgres:16-alpine
@@ -46,4 +71,8 @@ volumes:
   qdrant_data:
     driver: local
   qdrant_snapshots:
+    driver: local
+  parser_temp:
+    driver: local
+  parser_models:
     driver: local

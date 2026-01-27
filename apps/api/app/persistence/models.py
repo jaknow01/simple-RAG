@@ -58,6 +58,9 @@ class DatasetModel(Base, TimestampMixin):
     indexes: Mapped[list["IndexModel"]] = relationship(
         back_populates="dataset", cascade="all, delete-orphan"
     )
+    evaluation_sets: Mapped[list["EvaluationSetModel"]] = relationship(
+        back_populates="dataset", cascade="all, delete-orphan"
+    )
 
 
 class DocumentModel(Base, TimestampMixin):
@@ -76,6 +79,7 @@ class DocumentModel(Base, TimestampMixin):
     mime_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
     content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     storage_path: Mapped[str] = mapped_column(String(1024), nullable=False)
     status: Mapped[str] = mapped_column(String(50), default="pending")
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -183,6 +187,9 @@ class EvaluationSetModel(Base, TimestampMixin):
     )
     questions: Mapped[list] = mapped_column(JSON, default=list)
     metadata_: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
+
+    # Relationships
+    dataset: Mapped["DatasetModel"] = relationship(back_populates="evaluation_sets")
 
 
 class EvaluationRunModel(Base, TimestampMixin):

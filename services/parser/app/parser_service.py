@@ -1,0 +1,397 @@
+"""
+Parser service that wraps DeepDoc parsers.
+
+Provides a unified interface for parsing various document types.
+"""
+
+import hashlib
+import logging
+import os
+import sys
+import tempfile
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+# Add the services/parser directory to the path for common/rag imports
+_service_root = Path(__file__).parent.parent
+if str(_service_root) not in sys.path:
+    sys.path.insert(0, str(_service_root))
+
+# Set environment variables before importing deepdoc
+os.environ.setdefault("RAG_PROJECT_BASE", str(_service_root.parent.parent))
+
+from common.token_utils import num_tokens_from_string
+from rag.nlp import find_codec
+
+from .config import get_settings
+from .schemas import (
+    ChunkMetadata,
+    DocumentType,
+    ParsedChunk,
+    ParseRequest,
+    ParseResponse,
+)
+
+logger = logging.getLogger(__name__)
+
+# Lazy-loaded parsers
+_parsers: dict[str, Any] = {}
+
+
+def _get_parser(parser_type: str) -> Any:
+    """Get or initialize a parser instance."""
+    global _parsers
+
+    if parser_type in _parsers:
+        return _parsers[parser_type]
+
+    # Add deepdoc to path
+    deepdoc_path = Path(__file__).parent.parent.parent.parent / "deepdoc"
+    if str(deepdoc_path.parent) not in sys.path:
+        sys.path.insert(0, str(deepdoc_path.parent))
+
+    try:
+        if parser_type == "pdf":
+            from deepdoc.parser import PdfParser
+            _parsers[parser_type] = PdfParser()
+        elif parser_type == "pdf_plain":
+            from deepdoc.parser import PlainParser
+            _parsers[parser_type] = PlainParser()
+        elif parser_type == "docx":
+            from deepdoc.parser import DocxParser
+            _parsers[parser_type] = DocxParser()
+        elif parser_type == "txt":
+            from deepdoc.parser import TxtParser
+            _parsers[parser_type] = TxtParser()
+        elif parser_type == "html":
+            from deepdoc.parser import HtmlParser
+            _parsers[parser_type] = HtmlParser()
+        elif parser_type == "markdown":
+            from deepdoc.parser import MarkdownParser
+            _parsers[parser_type] = MarkdownParser()
+        elif parser_type == "json":
+            from deepdoc.parser import JsonParser
+            _parsers[parser_type] = JsonParser()
+        elif parser_type == "excel":
+            from deepdoc.parser import ExcelParser
+            _parsers[parser_type] = ExcelParser()
+        elif parser_type == "ppt":
+            from deepdoc.parser import PptParser
+            _parsers[parser_type] = PptParser()
+        else:
+            raise ValueError(f"Unknown parser type: {parser_type}")
+
+        logger.info(f"Initialized {parser_type} parser")
+        return _parsers[parser_type]
+
+    except ImportError as e:
+        logger.error(f"Failed to import {parser_type} parser: {e}")
+        raise
+
+
+def detect_document_type(filename: str, content: bytes | None = None) -> DocumentType:
+    """
+    Detect document type from filename and/or content.
+
+    Args:
+        filename: Original filename
+        content: Optional file content for magic number detection
+
+    Returns:
+        Detected DocumentType
+    """
+    ext = Path(filename).suffix.lower()
+
+    ext_mapping = {
+        ".pdf": DocumentType.PDF,
+        ".docx": DocumentType.DOCX,
+        ".doc": DocumentType.DOCX,
+        ".txt": DocumentType.TXT,
+        ".html": DocumentType.HTML,
+        ".htm": DocumentType.HTML,
+        ".md": DocumentType.MARKDOWN,
+        ".markdown": DocumentType.MARKDOWN,
+        ".json": DocumentType.JSON,
+        ".jsonl": DocumentType.JSON,
+        ".xlsx": DocumentType.EXCEL,
+        ".xls": DocumentType.EXCEL,
+        ".csv": DocumentType.CSV,
+        ".pptx": DocumentType.PPT,
+        ".ppt": DocumentType.PPT,
+    }
+
+    if ext in ext_mapping:
+        return ext_mapping[ext]
+
+    # Try content-based detection for PDF
+    if content and content[:4] == b"%PDF":
+        return DocumentType.PDF
+
+    return DocumentType.UNKNOWN
+
+
+def _map_doc_type_to_parser(doc_type: DocumentType) -> str:
+    """Map DocumentType to parser type string."""
+    mapping = {
+        DocumentType.PDF: "pdf",
+        DocumentType.DOCX: "docx",
+        DocumentType.TXT: "txt",
+        DocumentType.HTML: "html",
+        DocumentType.MARKDOWN: "markdown",
+        DocumentType.JSON: "json",
+        DocumentType.EXCEL: "excel",
+        DocumentType.CSV: "excel",  # Excel parser handles CSV
+        DocumentType.PPT: "ppt",
+    }
+    return mapping.get(doc_type, "txt")
+
+
+class ParserService:
+    """
+    Service for parsing documents using DeepDoc.
+
+    Provides methods for both synchronous and file-based parsing.
+    """
+
+    def __init__(self):
+        self.settings = get_settings()
+        os.makedirs(self.settings.temp_dir, exist_ok=True)
+
+    def parse_file(
+        self,
+        file_path: str,
+        request: ParseRequest,
+    ) -> ParseResponse:
+        """
+        Parse a document file.
+
+        Args:
+            file_path: Path to the file
+            request: Parse request with configuration
+
+        Returns:
+            ParseResponse with chunks and metadata
+        """
+        try:
+            with open(file_path, "rb") as f:
+                content = f.read()
+            return self.parse_bytes(content, request)
+        except Exception as e:
+            logger.exception(f"Failed to parse file {file_path}")
+            return ParseResponse(
+                document_id=request.document_id,
+                success=False,
+                error_message=str(e),
+            )
+
+    def parse_bytes(
+        self,
+        content: bytes,
+        request: ParseRequest,
+    ) -> ParseResponse:
+        """
+        Parse document from bytes.
+
+        Args:
+            content: Document content as bytes
+            request: Parse request with configuration
+
+        Returns:
+            ParseResponse with chunks and metadata
+        """
+        try:
+            # Detect document type if unknown
+            doc_type = request.document_type
+            if doc_type == DocumentType.UNKNOWN:
+                doc_type = detect_document_type(request.filename, content)
+
+            # Get appropriate parser
+            parser_type = _map_doc_type_to_parser(doc_type)
+
+            # For PDF, check if we should use OCR
+            if doc_type == DocumentType.PDF and not request.ocr_enabled:
+                parser_type = "pdf_plain"
+
+            parser = _get_parser(parser_type)
+
+            # Parse the document
+            chunks, page_count, metadata = self._parse_with_parser(
+                parser=parser,
+                parser_type=parser_type,
+                content=content,
+                filename=request.filename,
+                chunk_size=request.chunk_size,
+            )
+
+            # Build response
+            parsed_chunks = []
+            for i, chunk in enumerate(chunks):
+                text = chunk[0] if isinstance(chunk, (list, tuple)) else chunk
+                chunk_meta = chunk[1] if isinstance(chunk, (list, tuple)) and len(chunk) > 1 else {}
+
+                # Count tokens
+                token_count = num_tokens_from_string(text)
+
+                # Extract page number from metadata or position
+                page_num = None
+                position = None
+                chunk_type = "text"
+
+                if isinstance(chunk_meta, dict):
+                    page_num = chunk_meta.get("page_number")
+                    position = chunk_meta.get("position")
+                    chunk_type = chunk_meta.get("type", "text")
+                elif isinstance(chunk_meta, str) and chunk_meta:
+                    # Some parsers return position string
+                    chunk_type = chunk_meta
+
+                parsed_chunks.append(ParsedChunk(
+                    text=text,
+                    metadata=ChunkMetadata(
+                        page_number=page_num,
+                        chunk_index=i,
+                        chunk_type=chunk_type,
+                        position=position,
+                        token_count=token_count,
+                    ),
+                ))
+
+            return ParseResponse(
+                document_id=request.document_id,
+                success=True,
+                chunks=parsed_chunks,
+                page_count=page_count,
+                total_chunks=len(parsed_chunks),
+                metadata=metadata,
+            )
+
+        except Exception as e:
+            logger.exception(f"Failed to parse document {request.document_id}")
+            return ParseResponse(
+                document_id=request.document_id,
+                success=False,
+                error_message=str(e),
+            )
+
+    def _parse_with_parser(
+        self,
+        parser: Any,
+        parser_type: str,
+        content: bytes,
+        filename: str,
+        chunk_size: int,
+    ) -> tuple[list, int, dict]:
+        """
+        Parse content using the specified parser.
+
+        Returns:
+            Tuple of (chunks, page_count, metadata)
+        """
+        page_count = 0
+        metadata: dict[str, Any] = {}
+
+        # Create temp file for parsers that need file path
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                delete=False,
+                suffix=Path(filename).suffix,
+                dir=self.settings.temp_dir,
+            ) as tmp:
+                tmp.write(content)
+                temp_path = tmp.name
+
+            # Call parser based on type
+            if parser_type in ("pdf", "pdf_plain"):
+                result = parser(temp_path)
+                if isinstance(result, tuple) and len(result) == 2:
+                    chunks, tables = result
+                    # Convert boxes to simple chunks
+                    parsed_chunks = []
+                    for box in chunks:
+                        if isinstance(box, dict):
+                            text = box.get("text", "")
+                            if text:
+                                parsed_chunks.append([text, {
+                                    "page_number": box.get("page_number"),
+                                    "position": [
+                                        box.get("page_number", 0),
+                                        box.get("x0", 0),
+                                        box.get("x1", 0),
+                                        box.get("top", 0),
+                                        box.get("bottom", 0),
+                                    ],
+                                    "type": box.get("layout_type", "text"),
+                                }])
+                        else:
+                            parsed_chunks.append([str(box), {}])
+                    chunks = parsed_chunks
+
+                    # Add tables as separate chunks
+                    for table in tables:
+                        if isinstance(table, tuple):
+                            _, positions = table
+                            chunks.append(["[TABLE]", {"type": "table"}])
+
+                # Try to get page count
+                try:
+                    from pypdf import PdfReader
+                    reader = PdfReader(temp_path)
+                    page_count = len(reader.pages)
+                except Exception:
+                    pass
+
+            elif parser_type == "docx":
+                sections, tables = parser(temp_path)
+                chunks = [[s[0], {"type": "text"}] for s in sections if s[0]]
+                for table in tables:
+                    chunks.append([table, {"type": "table"}])
+
+            elif parser_type == "txt":
+                chunks = parser(temp_path, chunk_token_num=chunk_size)
+
+            elif parser_type == "html":
+                chunks = parser(temp_path, chunk_token_num=chunk_size)
+
+            elif parser_type == "markdown":
+                chunks = parser(temp_path, chunk_token_num=chunk_size)
+
+            elif parser_type == "json":
+                chunks = parser(content)
+
+            elif parser_type == "excel":
+                chunks = parser(temp_path)
+                chunks = [[c, {"type": "table"}] for c in chunks]
+
+            elif parser_type == "ppt":
+                chunks = parser(temp_path, 0, 10000)
+                page_count = len(chunks)
+
+            else:
+                # Fallback: treat as text
+                encoding = find_codec(content)
+                text = content.decode(encoding, errors="ignore")
+                chunks = [[text, {}]]
+
+            return chunks, page_count, metadata
+
+        finally:
+            # Clean up temp file
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.unlink(temp_path)
+                except Exception:
+                    pass
+
+
+# Singleton instance
+_service: ParserService | None = None
+
+
+def get_parser_service() -> ParserService:
+    """Get the parser service singleton."""
+    global _service
+    if _service is None:
+        _service = ParserService()
+    return _service
