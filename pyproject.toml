@@ -1,20 +1,39 @@
 [project]
 name = "simple-rag"
 version = "0.1.0"
-description = "Add your description here"
+description = "RAG Experimentation Platform for comparing different RAG configurations"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "chromadb>=1.4.1",
-    "faiss-cpu>=1.13.2",
+    # Core LlamaIndex
     "llama-index>=0.14.13",
     "llama-index-postprocessor-cohere-rerank>=0.5.1",
     "llama-index-retrievers-bm25>=0.6.5",
-    "llama-index-vector-stores-chroma>=0.5.5",
-    "llama-index-vector-stores-faiss>=0.5.2",
-    "llama-index-vector-stores-milvus>=0.9.6",
-    "llama-index-vector-stores-pinecone>=0.7.1",
+    # Vector Stores
+    "llama-index-vector-stores-qdrant>=0.6.0",
+    "qdrant-client>=1.12.0",
     "llama-index-vector-stores-postgres>=0.7.3",
-    "pinecone>=7.3.0",
+    # Database (PostgreSQL async)
+    "asyncpg>=0.30.0",
+    "sqlalchemy[asyncio]>=2.0.0",
     "psycopg2-binary>=2.9.11",
+    "alembic>=1.14.0",
+    # API Framework
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.34.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.7.0",
+    # HTTP Client
+    "httpx>=0.28.0",
+    # Utilities
+    "python-multipart>=0.0.20",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "ruff>=0.8.0",
+    "mypy>=1.14.0",
 ]

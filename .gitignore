@@ -1,4 +1,37 @@
-.venv
+# Virtual environment
+.venv/
+
+# Environment variables
 .env
-__pycache__
+.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+dist/
+build/
+
+# Data and uploads
 data/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Docker volumes (local)
+postgres_data/
+qdrant_data/
+
+# Notebooks checkpoints
+.ipynb_checkpoints/
