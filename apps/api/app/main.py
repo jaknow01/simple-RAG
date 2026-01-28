@@ -6,12 +6,11 @@ chunking, embedding, retrieval, and evaluation strategies.
 """
 
 import logging
+import subprocess
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from alembic import command
-from alembic.config import Config
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -31,24 +30,37 @@ logger = logging.getLogger(__name__)
 
 
 def run_migrations():
-    """Run Alembic database migrations."""
+    """Run Alembic database migrations using subprocess."""
     try:
         logger.info("Running database migrations...")
 
-        # Get the alembic.ini path (relative to the app directory)
-        alembic_ini_path = Path(__file__).parent.parent / "alembic.ini"
+        # Get the API directory path
+        api_dir = Path(__file__).parent.parent
+        alembic_ini_path = api_dir / "alembic.ini"
 
         if not alembic_ini_path.exists():
             logger.error(f"Alembic config not found at {alembic_ini_path}")
             raise FileNotFoundError(f"Alembic config not found: {alembic_ini_path}")
 
-        # Create Alembic config
-        alembic_cfg = Config(str(alembic_ini_path))
+        # Run alembic upgrade using subprocess to avoid async issues
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=str(api_dir),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
-        # Run migrations to head
-        command.upgrade(alembic_cfg, "head")
+        if result.returncode != 0:
+            logger.error(f"Migration failed with return code {result.returncode}")
+            logger.error(f"STDOUT: {result.stdout}")
+            logger.error(f"STDERR: {result.stderr}")
+            raise RuntimeError(f"Alembic migration failed: {result.stderr}")
 
         logger.info("Database migrations completed successfully")
+        if result.stdout:
+            logger.debug(f"Migration output: {result.stdout}")
+
     except Exception as e:
         logger.error(f"Failed to run database migrations: {e}", exc_info=True)
         raise

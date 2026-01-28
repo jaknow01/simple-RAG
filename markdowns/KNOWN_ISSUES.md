@@ -134,4 +134,68 @@ curl -X POST http://localhost:8080/api/v1/configs \
 
 ## OPEN ISSUES
 
-No currently open issues. All reported issues have been addressed and are awaiting testing.
+### Session 3 - End-to-End Test Issues (2026-01-28)
+
+After performing an end-to-end test (Create Config → Create Dataset → Upload 2 small PDFs → Parse → Create Index), the following critical issues were discovered:
+
+1. **[CRITICAL]** Parser service timeout too short for OCR-heavy PDFs
+   - **Problem**: The default parser timeout is 300 seconds (5 minutes), but parsing even small PDFs (260KB, 28 pages) with OCR takes 310-320 seconds on GPU
+   - **Observed behavior**:
+     - Two AAPL quarterly reports (258KB and 260KB, 28 pages each) were uploaded
+     - Parsing started successfully and OCR processing was observed in parser logs
+     - Backend timed out after 300 seconds with "Parser service timeout" error
+     - Parser continued processing and completed after ~318 seconds, but response was never received by backend
+     - Jobs marked as "succeeded" but with `success: false` and "Parser service timeout" error message
+     - Documents remain in "pending" status, chunks not saved, parsing must be retried
+   - **Impact**: Users cannot parse any PDF documents that take longer than 5 minutes, which includes most real-world documents with images/tables
+   - **Root cause**: HTTP timeout in `apps/api/app/adapters/parser.py:113` uses `parser_service_timeout` (300s) from config
+   - **Evidence from logs**:
+     ```
+     2026-01-28 19:49:02 - Starting parse for document 56be4d32-927c-431d-a325-866bf48c34ad
+     2026-01-28 19:55:07 - __images__ 28 pages cost 318.554771739s
+     2026-01-28 19:54:02 - Job completed with "Parser service timeout" error
+     ```
+   - **Suggested fixes**:
+     - Option 1: Increase default timeout to 1800 seconds (30 minutes) for OCR-heavy documents
+     - Option 2: Make timeout configurable per-document based on file size/page count
+     - Option 3: Implement streaming/chunked responses from parser to avoid timeout
+     - Option 4: Switch to async job queue (Celery/RQ) instead of synchronous HTTP calls
+   - **Files affected**:
+     - `apps/api/app/core/config.py:64` - `parser_service_timeout = 300`
+     - `apps/api/app/adapters/parser.py:113` - HTTP client timeout
+     - `apps/api/app/services/readers/parser_service.py:32` - Default timeout parameter
+
+2. **[ISSUE]** No progress updates during parsing
+   - **Problem**: Job progress stays at 30% ("Sending to parser service") throughout the entire parsing process
+   - **Impact**: Users have no visibility into parsing progress, cannot estimate completion time
+   - **Root cause**: Parser service doesn't send interim progress updates, only final result
+   - **Suggested fix**: Implement WebSocket or polling-based progress updates from parser service
+
+3. **[ISSUE]** Parser doesn't log completion/error messages
+   - **Problem**: Parser logs OCR progress but doesn't log when parsing completes or fails
+   - **Impact**: Difficult to debug parsing issues, can't tell if parser crashed or just took long time
+   - **Evidence**: No "Document X parsed" or "success=true" messages in parser logs after completion
+   - **Suggested fix**: Add completion logging in `services/parser/app/parser_service.py`
+
+4. **[ISSUE]** CUDAExecutionProvider not available warning
+   - **Problem**: Parser logs show "Specified provider 'CUDAExecutionProvider' is not in available provider names"
+   - **Impact**: OCR models may be running on CPU instead of GPU, significantly slower performance
+   - **Evidence from logs**:
+     ```
+     2026-01-28 19:49:39 - UserWarning: Specified provider 'CUDAExecutionProvider' is not in available provider names. Available providers: 'AzureExecutionProvider, CPUExecutionProvider'
+     ```
+   - **Root cause**: ONNX Runtime CUDA provider may not be properly installed or configured in parser container
+   - **Suggested fix**: Verify CUDA/ONNX Runtime installation in `services/parser/Dockerfile.gpu`
+
+### End-to-End Test Summary
+
+**Test performed**: Create Configuration → Create Dataset → Upload 2 PDFs (258KB, 260KB) → Parse documents → Create Index
+
+**Results**:
+- ✅ Configuration created successfully (ID: 5a109901-0a55-4672-99b0-9a23a66e82e5)
+- ✅ Dataset created successfully (ID: 00f5ac22-5fe3-487b-9117-9a641be4e3c1)
+- ✅ Documents uploaded successfully (IDs: 56be4d32-927c-431d-a325-866bf48c34ad, cf63310b-2f92-4c05-a49c-6c40d499c784)
+- ❌ Parsing failed due to timeout (both documents)
+- ⏸️  Index creation not attempted (requires successfully parsed documents)
+
+**Conclusion**: System cannot complete end-to-end workflow due to parser timeout issue. This blocks all real-world usage with OCR-heavy PDFs.
