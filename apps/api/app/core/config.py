@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     # Parser Service (DeepDoc)
     parser_host: str = "localhost"
     parser_port: int = 8000
-    parser_service_timeout: int = 300  # seconds
+    parser_service_timeout: int = 1800  # seconds (30 minutes for OCR-heavy docs)
 
     @property
     def parser_service_url(self) -> str:

@@ -198,4 +198,48 @@ After performing an end-to-end test (Create Config → Create Dataset → Upload
 - ❌ Parsing failed due to timeout (both documents)
 - ⏸️  Index creation not attempted (requires successfully parsed documents)
 
-**Conclusion**: System cannot complete end-to-end workflow due to parser timeout issue. This blocks all real-world usage with OCR-heavy PDFs.
+5. **[CRITICAL]** Parsing timeout causes documents to be marked as "ready" with no content
+   - **Problem**: When parsing times out, documents are marked with status="ready" but have no parsed content
+   - **Observed behavior**:
+     - Documents show `status: "ready"` in API responses
+     - But `page_count: 0` and no files in `data/parsed/` directory
+     - Attempting to reparse returns "Document already parsed" message
+     - System thinks documents are ready but they have no data
+   - **Impact**: Documents stuck in liminal state - can't reparse, can't use for indexing
+   - **Root cause**: Timeout handler in `apps/api/app/jobs/handlers.py` marks document as "ready" on any completion, including timeouts
+   - **Suggested fix**:
+     - On timeout, mark document status as "failed" instead of "ready"
+     - Add a `/reparse` endpoint to force reparsing
+     - Check for presence of parsed content file before marking as "ready"
+
+6. **[ISSUE]** Index build hangs when documents have no parsed content
+   - **Problem**: Index build job gets stuck at 15% "Processing document 1/2" indefinitely
+   - **Observed behavior**:
+     - Job status: "running", progress stays at 15% for 60+ seconds with no change
+     - No errors logged, job doesn't fail or complete
+     - Likely infinite loop or waiting for data that doesn't exist
+   - **Impact**: Index building fails silently when documents aren't properly parsed
+   - **Root cause**: Index builder tries to load parsed content but handles missing files poorly
+   - **Suggested fix**:
+     - Validate all documents have parsed content before starting index build
+     - Return clear error if parsed content missing
+     - Add timeout for index build operations
+
+**Test Results After Timeout Fix**:
+- ✅ Increased parser timeout from 300s to 1800s (30 minutes)
+- ✅ Rebuilt backend with new timeout
+- ⚠️  Documents still broken from previous timeout (marked as "ready" with no content)
+- ✅ Index creation successful (created index record)
+- ✅ Index build job created
+- ❌ Index build hangs at 15% due to missing parsed content from failed parsing
+
+**Conclusion**: System cannot complete end-to-end workflow due to multiple issues:
+1. Parser timeout (fixed by increasing timeout to 1800s, but needs testing with fresh docs)
+2. Timeout handling bug leaves documents in broken state
+3. Index builder hangs on documents with no parsed content
+
+To properly test the full workflow, need to:
+1. Delete the broken documents
+2. Upload new documents
+3. Parse with the new 1800s timeout
+4. Then build index with properly parsed documents
