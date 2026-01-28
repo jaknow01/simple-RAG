@@ -4,6 +4,7 @@ Parser service that wraps DeepDoc parsers.
 Provides a unified interface for parsing various document types.
 """
 
+import asyncio
 import hashlib
 import logging
 import os

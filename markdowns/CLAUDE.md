@@ -56,3 +56,82 @@ The system is decomposed into independent services to allow for separate profess
 * **Job Runner**: In-process job runner isolated behind an interface for future migration to a queue worker.
 * **Testing**: Pytest for unit and integration tests, including "fake" providers for offline deterministic testing.
 * **Git**: The project is a git repo which means that you must document the elements that you build/modify with meaningful commits that will allow the developers to track the project's progress
+
+## Current Status & Next Steps
+
+### Completed Implementation (Session 2025-01-28)
+
+**1. LlamaIndex Component Providers** (`apps/api/app/services/llm/`)
+- `embeddings.py` - OpenAI, HuggingFace, Local embedding providers with factory pattern
+- `llm.py` - OpenAI, Anthropic, Ollama LLM providers
+- `chunkers.py` - Token, Sentence, Semantic chunking strategies
+- `node_parser.py` - Document-to-node conversion utilities
+
+**2. Vector Store Abstraction** (`apps/api/app/services/vector_store/`)
+- `base.py` - VectorStoreConfig, VectorStoreProvider abstract class
+- `qdrant.py` - Qdrant implementation with hybrid search support
+- `factory.py` - VectorStoreFactory for creating vector stores
+
+**3. Custom Document Readers** (`apps/api/app/services/readers/`)
+- `parser_service.py` - ParserServiceReader communicating with parser-service via REST
+- `structured.py` - CSVReader, JSONReader for local structured data
+- `factory.py` - DocumentReaderFactory for selecting readers by document type
+
+**4. Retrieval Components** (`apps/api/app/services/retrieval/`)
+- `retrievers.py` - Dense, Sparse (BM25), Hybrid retriever factory
+- `fusion.py` - Reciprocal Rank Fusion (RRF) implementation and RRFRetriever
+- `rerankers.py` - Cohere, CrossEncoder, LLM reranker providers
+
+**5. Core RAG Services** (`apps/api/app/services/rag/`)
+- `index_service.py` - Build indexes from documents with progress tracking
+- `query_service.py` - RAG queries with "stuff" approach
+- `evaluation_service.py` - Compute Recall@k, HitRate@k, MRR metrics
+
+**6. Background Job System** (`apps/api/app/jobs/`)
+- `runner.py` - In-process async JobRunner with task management
+- `handlers.py` - Job handlers for index_build, evaluation_run, document_parse
+
+**7. API Schemas** (`apps/api/app/schemas/`)
+- `base.py` - APIResponse, ErrorResponse, PaginatedResponse, HealthResponse
+- `dataset.py`, `document.py`, `config.py`, `index.py` - CRUD schemas
+- `query.py` - RAG query, chat, similarity search schemas
+- `evaluation.py`, `job.py` - Evaluation and job monitoring schemas
+
+**8. FastAPI Routes** (`apps/api/app/api/`)
+- `health.py` - Health, readiness, liveness checks
+- `datasets.py` - Dataset CRUD operations
+- `documents.py` - Document upload, parsing, management
+- `configs.py` - RAG configuration management with clone support
+- `indexes.py` - Index creation and building
+- `queries.py` - RAG queries, chat, similarity search
+- `evaluations.py` - Evaluation sets and runs with comparison
+- `jobs.py` - Job monitoring and cancellation
+- `deps.py` - FastAPI dependency injection
+
+**9. Main Application** (`apps/api/app/main.py`)
+- FastAPI app with CORS, lifespan management, exception handlers
+- OpenAPI documentation at `/docs` and `/redoc`
+
+### Current Work In Progress
+
+We were in **plan mode** designing the **frontend application**:
+- User requested: React + Vite + Tailwind + shadcn/ui
+- Scope: Full-featured dashboard with all backend features
+- Status: Backend API exploration completed, frontend architecture design started but not finished
+
+### Next Steps (Priority Order)
+
+1. **Complete Frontend Architecture Design**
+   - Finalize project structure (pages, components, API client)
+   - Define state management approach (React Query / Zustand)
+   - Create component hierarchy for all dashboard features
+
+2. **Implement Frontend Application**
+   - Set up React + Vite + Tailwind + shadcn/ui project in `apps/web/`
+   - Create type-safe API client matching all backend endpoints
+   - Build core pages: Datasets, Documents, Configs, Indexes, Queries, Evaluations, Jobs
+
+3. **Integration Testing & Docker Setup**
+   - Update `docker-compose.yml` to include frontend service
+   - Test full workflow: upload → parse → index → query → evaluate
+   - Verify job progress tracking and real-time updates

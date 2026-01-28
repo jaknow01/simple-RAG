@@ -48,7 +48,7 @@ class Settings(BaseSettings):
 
     # Qdrant Vector Store
     qdrant_host: str = "localhost"
-    qdrant_port: int = 6333
+    qdrant_http_port: int = 6333
     qdrant_grpc_port: int = 6334
     qdrant_api_key: str | None = None
     qdrant_prefer_grpc: bool = True
@@ -56,11 +56,17 @@ class Settings(BaseSettings):
     @property
     def qdrant_url(self) -> str:
         """Build Qdrant connection URL."""
-        return f"http://{self.qdrant_host}:{self.qdrant_port}"
+        return f"http://{self.qdrant_host}:{self.qdrant_http_port}"
 
     # Parser Service (DeepDoc)
-    parser_service_url: str = "http://localhost:8000"
+    parser_host: str = "localhost"
+    parser_port: int = 8000
     parser_service_timeout: int = 300  # seconds
+
+    @property
+    def parser_service_url(self) -> str:
+        """Build Parser service URL."""
+        return f"http://{self.parser_host}:{self.parser_port}"
 
     # LLM Settings
     openai_api_key: str | None = None

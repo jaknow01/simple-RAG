@@ -102,10 +102,10 @@ class RAGConfigModel(Base, TimestampMixin):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Store full config as JSON for flexibility
-    chunking_config: Mapped[dict] = mapped_column(JSON, nullable=False)
-    embedding_config: Mapped[dict] = mapped_column(JSON, nullable=False)
-    retrieval_config: Mapped[dict] = mapped_column(JSON, nullable=False)
-    llm_config: Mapped[dict] = mapped_column(JSON, nullable=False)
+    chunking: Mapped[dict] = mapped_column("chunking_config", JSON, nullable=False)
+    embedding: Mapped[dict] = mapped_column("embedding_config", JSON, nullable=False)
+    retrieval: Mapped[dict] = mapped_column("retrieval_config", JSON, nullable=False)
+    llm: Mapped[dict] = mapped_column("llm_config", JSON, nullable=False)
 
     is_mutable: Mapped[bool] = mapped_column(Boolean, default=True)
 

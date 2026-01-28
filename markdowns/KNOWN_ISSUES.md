@@ -1,0 +1,8 @@
+# Issues that became apparent after manual testing of the system
+
+1. There are no unit tests for any API endpoints in any communication layer. This means that often there are unexpected issues when performing certain actions. There needs to be a unified way of testing the core communication actions so that these issues can be easily identified and fixed
+2. Very important - after performing all neccessary parsing actions the parser service is stuck in some kind of infinite loop. This is a huge issue since the parsing process is very heavy on the CPU and it being stuck in the loop means that the resources are wasted.
+3. Parser doesn't seem to save the parsing results anywhere. In the front end in order to create an Index you need a Dataset that has files marked as 'ready'. In order for them to be marked as 'ready' you need to parse them. As I mentioned this is a resource-heavy process. Once it is done and the user proceeds to creating an Index it seems that the documents are parsed once again which would mean that the parser doesn't save its results anywhere (maybe apart from some metadata).
+4. There is no way of checking the state of any long-running action other than looking into the container logs. No progress bars work nor is there any place that would display the logs in the frontend
+
+It's possible that there will be more issues - as of now I haven't gotten past index creation due to the mentioned issues - especially with the parser

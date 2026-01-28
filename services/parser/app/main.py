@@ -5,6 +5,7 @@ A microservice for parsing documents using DeepDoc.
 Exposes REST API endpoints for parsing PDFs and other document types.
 """
 
+import asyncio
 import logging
 import os
 import sys
@@ -141,7 +142,8 @@ async def parse_document(
 
         # Parse document
         service = get_parser_service()
-        response = service.parse_bytes(content, request)
+        # Run parser in a thread to avoid event loop conflicts
+        response = await asyncio.to_thread(service.parse_bytes, content, request)
 
         return response
 
@@ -168,7 +170,8 @@ async def parse_bytes(
     """
     try:
         service = get_parser_service()
-        return service.parse_bytes(content, request)
+        # Run parser in a thread to avoid event loop conflicts
+        return await asyncio.to_thread(service.parse_bytes, content, request)
     except Exception as e:
         logger.exception(f"Error parsing document {request.document_id}")
         return ParseResponse(

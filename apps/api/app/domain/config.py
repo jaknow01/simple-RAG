@@ -85,12 +85,28 @@ class LLMConfig(DomainModel):
     max_tokens: int = Field(default=1024, ge=1, le=128000)
 
 
-class RAGConfig(Entity):
+class RAGConfig(DomainModel):
     """
     Complete RAG configuration.
 
     This is a reusable configuration that defines all parameters
     for chunking, embedding, retrieval, and generation.
+
+    Note: This extends DomainModel (not Entity) for lightweight use
+    in services. Stored configs use RAGConfigStored which extends Entity.
+    """
+
+    chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
+    embedding: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
+    retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+
+
+class RAGConfigStored(Entity):
+    """
+    Stored RAG configuration with identity and metadata.
+
+    This is the persisted version with name and mutability tracking.
     """
 
     name: str = Field(..., min_length=1, max_length=255)

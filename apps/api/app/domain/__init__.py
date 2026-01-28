@@ -10,6 +10,7 @@ from .config import (
     LLMConfig,
     RAGConfig,
     RAGConfigCreate,
+    RAGConfigStored,
     RetrievalConfig,
     RetrievalMode,
 )
@@ -47,6 +48,7 @@ __all__ = [
     "LLMConfig",
     "RAGConfig",
     "RAGConfigCreate",
+    "RAGConfigStored",
     "RetrievalConfig",
     "RetrievalMode",
     # Index

@@ -112,7 +112,7 @@ class QdrantAdapter(VectorStoreAdapter):
             settings = get_settings()
             self._client = QdrantClient(
                 host=settings.qdrant_host,
-                port=settings.qdrant_port,
+                port=settings.qdrant_http_port,
                 api_key=settings.qdrant_api_key,
                 prefer_grpc=settings.qdrant_prefer_grpc,
             )
