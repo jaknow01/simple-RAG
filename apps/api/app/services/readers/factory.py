@@ -9,6 +9,7 @@ from typing import Any
 from llama_index.core.readers.base import BaseReader
 
 from apps.api.app.domain.document import DocumentType
+from .parsed_content import ParsedContentReader, save_parsed_content
 from .parser_service import ParserServiceReader, ParserServicePDFReader
 from .structured import CSVReader, JSONReader, StructuredDataReader
 

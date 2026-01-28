@@ -201,7 +201,12 @@ class ParserService:
         Returns:
             ParseResponse with chunks and metadata
         """
+        import time
+        start_time = time.time()
+
         try:
+            logger.info(f"parse_bytes started for {request.document_id}")
+
             # Detect document type if unknown
             doc_type = request.document_type
             if doc_type == DocumentType.UNKNOWN:
@@ -214,15 +219,21 @@ class ParserService:
             if doc_type == DocumentType.PDF and not request.ocr_enabled:
                 parser_type = "pdf_plain"
 
+            logger.info(f"Using parser type '{parser_type}' for {request.document_id}")
             parser = _get_parser(parser_type)
 
             # Parse the document
+            logger.info(f"Starting _parse_with_parser for {request.document_id}")
             chunks, page_count, metadata = self._parse_with_parser(
                 parser=parser,
                 parser_type=parser_type,
                 content=content,
                 filename=request.filename,
                 chunk_size=request.chunk_size,
+            )
+            logger.info(
+                f"_parse_with_parser completed for {request.document_id}: "
+                f"{len(chunks)} chunks in {time.time() - start_time:.2f}s"
             )
 
             # Build response
@@ -258,7 +269,7 @@ class ParserService:
                     ),
                 ))
 
-            return ParseResponse(
+            response = ParseResponse(
                 document_id=request.document_id,
                 success=True,
                 chunks=parsed_chunks,
@@ -267,8 +278,18 @@ class ParserService:
                 metadata=metadata,
             )
 
+            elapsed = time.time() - start_time
+            logger.info(
+                f"parse_bytes completed for {request.document_id}: "
+                f"{len(parsed_chunks)} chunks, {elapsed:.2f}s total"
+            )
+            return response
+
         except Exception as e:
-            logger.exception(f"Failed to parse document {request.document_id}")
+            elapsed = time.time() - start_time
+            logger.exception(
+                f"Failed to parse document {request.document_id} after {elapsed:.2f}s"
+            )
             return ParseResponse(
                 document_id=request.document_id,
                 success=False,
@@ -384,6 +405,18 @@ class ParserService:
                     os.unlink(temp_path)
                 except Exception:
                     pass
+
+
+def clear_parser_cache() -> None:
+    """
+    Clear the cached parser instances.
+
+    This can be called to free up memory after parsing operations.
+    Note: This will cause parsers to be reloaded on next use.
+    """
+    global _parsers
+    _parsers.clear()
+    logger.info("Cleared parser cache")
 
 
 # Singleton instance

@@ -45,6 +45,7 @@ class JobRunner:
         on_progress: Callable[[int, str], Coroutine[Any, Any, None]] | None = None,
         on_complete: Callable[[dict[str, Any]], Coroutine[Any, Any, None]] | None = None,
         on_error: Callable[[str, str], Coroutine[Any, Any, None]] | None = None,
+        on_start: Callable[[], Coroutine[Any, Any, None]] | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -57,6 +58,7 @@ class JobRunner:
             on_progress: Optional callback for progress updates (pct, msg)
             on_complete: Optional callback when job completes (result)
             on_error: Optional callback on error (message, traceback)
+            on_start: Optional callback when job actually starts
             **kwargs: Arguments to pass to job_func
         """
         job_id_str = str(job_id)
@@ -73,6 +75,7 @@ class JobRunner:
                 on_progress=on_progress,
                 on_complete=on_complete,
                 on_error=on_error,
+                on_start=on_start,
                 **kwargs,
             )
         )
@@ -88,6 +91,7 @@ class JobRunner:
         on_progress: Callable[[int, str], Coroutine[Any, Any, None]] | None = None,
         on_complete: Callable[[dict[str, Any]], Coroutine[Any, Any, None]] | None = None,
         on_error: Callable[[str, str], Coroutine[Any, Any, None]] | None = None,
+        on_start: Callable[[], Coroutine[Any, Any, None]] | None = None,
         **kwargs: Any,
     ) -> None:
         """Execute a job with error handling and callbacks."""
@@ -96,6 +100,10 @@ class JobRunner:
         async with self._semaphore:
             try:
                 logger.info(f"Starting job {job_id}")
+
+                # Call start callback
+                if on_start:
+                    await on_start()
 
                 # Create progress callback wrapper
                 async def progress_callback(pct: int, msg: str) -> None:

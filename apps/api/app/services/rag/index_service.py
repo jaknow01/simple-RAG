@@ -156,7 +156,10 @@ class IndexService:
         Returns:
             List of nodes from the document
         """
+        from apps.api.app.services.readers import ParsedContentReader
+
         file_path = doc_info.get("storage_path")
+        parsed_content_path = doc_info.get("parsed_content_path")
         doc_type_str = doc_info.get("document_type", "unknown")
         doc_id = doc_info.get("id", "unknown")
 
@@ -166,33 +169,40 @@ class IndexService:
         except ValueError:
             doc_type = DocumentType.UNKNOWN
 
-        # Get appropriate reader
-        reader = get_reader_for_document(
-            doc_type,
-            chunk_size=config.chunking.chunk_size,
-            chunk_overlap=config.chunking.chunk_overlap,
-        )
-
         # Load documents
         extra_info = {
             "document_id": doc_id,
             "source": doc_info.get("filename", file_path),
         }
 
-        # Check if it's a structured data type that we handle locally
-        if doc_type in (DocumentType.CSV, DocumentType.JSON):
-            documents = reader.load_data(file_path, extra_info=extra_info)
+        # Check if we have pre-parsed content
+        if parsed_content_path and Path(parsed_content_path).exists():
+            logger.info(f"Loading pre-parsed content for document {doc_id}")
+            reader = ParsedContentReader()
+            documents = reader.load_data(parsed_content_path, extra_info=extra_info)
         else:
-            # Use async loading for parser-service documents
-            if hasattr(reader, "aload_data"):
-                documents = await reader.aload_data(file_path, extra_info=extra_info)
+            # Get appropriate reader and parse document
+            logger.info(f"Parsing document {doc_id} (no cached content)")
+            reader = get_reader_for_document(
+                doc_type,
+                chunk_size=config.chunking.chunk_size,
+                chunk_overlap=config.chunking.chunk_overlap,
+            )
+
+            # Check if it's a structured data type that we handle locally
+            if doc_type in (DocumentType.CSV, DocumentType.JSON):
+                documents = reader.load_data(file_path, extra_info=extra_info)
             else:
-                # Run sync in thread pool
-                loop = asyncio.get_event_loop()
-                documents = await loop.run_in_executor(
-                    None,
-                    lambda: reader.load_data(file_path, extra_info=extra_info),
-                )
+                # Use async loading for parser-service documents
+                if hasattr(reader, "aload_data"):
+                    documents = await reader.aload_data(file_path, extra_info=extra_info)
+                else:
+                    # Run sync in thread pool
+                    loop = asyncio.get_event_loop()
+                    documents = await loop.run_in_executor(
+                        None,
+                        lambda: reader.load_data(file_path, extra_info=extra_info),
+                    )
 
         # Get node parser
         node_parser = get_node_parser(config.chunking)

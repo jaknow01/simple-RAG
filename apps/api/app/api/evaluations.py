@@ -342,6 +342,14 @@ async def run_evaluation(
         await db.commit()
 
         # Submit to job runner
+        async def on_start():
+            await job_repo.update(
+                UUID(job.id),
+                status=JobStatus.RUNNING.value,
+                started_at=datetime.utcnow(),
+            )
+            await db.commit()
+
         async def on_progress(pct: int, msg: str):
             await job_repo.update(
                 UUID(job.id),
@@ -378,6 +386,7 @@ async def run_evaluation(
             job_id=UUID(job.id),
             job_type=JobType.EVALUATION_RUN,
             job_func=handle_evaluation_run,
+            on_start=on_start,
             on_progress=on_progress,
             on_complete=on_complete,
             on_error=on_error,

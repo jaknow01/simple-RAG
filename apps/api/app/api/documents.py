@@ -271,6 +271,14 @@ async def parse_document(
         await db.commit()
 
         # Submit to job runner
+        async def on_start():
+            await job_repo.update(
+                UUID(job.id),
+                status=JobStatus.RUNNING.value,
+                started_at=datetime.utcnow(),
+            )
+            await db.commit()
+
         async def on_progress(pct: int, msg: str):
             await job_repo.update(
                 UUID(job.id),
@@ -291,6 +299,7 @@ async def parse_document(
                 document_id,
                 status=DocumentStatus.READY.value,
                 page_count=result.get("page_count"),
+                parsed_content_path=result.get("parsed_content_path"),
             )
             await db.commit()
 
@@ -313,6 +322,7 @@ async def parse_document(
             job_id=UUID(job.id),
             job_type=JobType.DOCUMENT_PARSE,
             job_func=handle_document_parse,
+            on_start=on_start,
             on_progress=on_progress,
             on_complete=on_complete,
             on_error=on_error,
@@ -336,10 +346,23 @@ async def parse_document(
                 document_type=document.document_type,
             )
 
+            if not result.get("success"):
+                await doc_repo.update(
+                    document_id,
+                    status=DocumentStatus.FAILED.value,
+                    error_message=result.get("error_message"),
+                )
+                await db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Parsing failed: {result.get('error_message')}",
+                )
+
             await doc_repo.update(
                 document_id,
                 status=DocumentStatus.READY.value,
                 page_count=result.get("page_count"),
+                parsed_content_path=result.get("parsed_content_path"),
             )
             await db.commit()
 
@@ -348,6 +371,8 @@ async def parse_document(
                 status=DocumentStatus.READY,
                 message="Document parsed successfully",
             )
+        except HTTPException:
+            raise
         except Exception as e:
             await doc_repo.update(
                 document_id,

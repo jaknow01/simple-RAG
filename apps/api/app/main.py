@@ -37,6 +37,7 @@ async def lifespan(app: FastAPI):
     # Create data directories
     Path(settings.data_dir).mkdir(parents=True, exist_ok=True)
     Path(settings.uploads_dir).mkdir(parents=True, exist_ok=True)
+    Path(settings.parsed_dir).mkdir(parents=True, exist_ok=True)
     logger.info(f"Data directories created: {settings.data_dir}")
 
     yield

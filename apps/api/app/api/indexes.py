@@ -283,6 +283,7 @@ async def build_index(
             "filename": d.filename,
             "document_type": d.document_type,
             "storage_path": d.storage_path,
+            "parsed_content_path": d.parsed_content_path,
             "status": d.status,
         }
         for d in documents
@@ -312,6 +313,17 @@ async def build_index(
         await db.commit()
 
         # Submit to job runner
+        async def on_start():
+            from apps.api.app.persistence.database import get_session
+            async with get_session() as start_session:
+                start_job_repo = JobRepository(start_session)
+                await start_job_repo.update(
+                    UUID(job.id),
+                    status=JobStatus.RUNNING.value,
+                    started_at=datetime.utcnow(),
+                )
+                await start_session.commit()
+
         async def on_progress(pct: int, msg: str):
             # Use a new session for concurrent updates
             from apps.api.app.persistence.database import get_session
@@ -377,6 +389,7 @@ async def build_index(
             job_id=UUID(job.id),
             job_type=JobType.INDEX_BUILD,
             job_func=handle_index_build,
+            on_start=on_start,
             on_progress=on_progress,
             on_complete=on_complete,
             on_error=on_error,

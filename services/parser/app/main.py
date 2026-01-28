@@ -23,7 +23,7 @@ if str(_service_root) not in sys.path:
     sys.path.insert(0, str(_service_root))
 
 from .config import get_settings
-from .parser_service import get_parser_service, detect_document_type
+from .parser_service import get_parser_service, detect_document_type, clear_parser_cache
 from .schemas import (
     DocumentType,
     HealthResponse,
@@ -114,9 +114,17 @@ async def parse_document(
     Accepts multipart form data with the document file and parsing options.
     Returns parsed chunks with metadata.
     """
+    import time
+    start_time = time.time()
+
     try:
+        logger.info(f"Starting parse for document {document_id}")
+
         # Validate file size
         content = await file.read()
+        file_size_mb = len(content) / (1024 * 1024)
+        logger.info(f"Document {document_id}: size={file_size_mb:.2f}MB, type={document_type}")
+
         if len(content) > settings.max_file_size:
             raise HTTPException(
                 status_code=413,
@@ -141,16 +149,25 @@ async def parse_document(
         )
 
         # Parse document
+        logger.info(f"Calling parser service for document {document_id}")
         service = get_parser_service()
         # Run parser in a thread to avoid event loop conflicts
         response = await asyncio.to_thread(service.parse_bytes, content, request)
+
+        elapsed = time.time() - start_time
+        logger.info(
+            f"Document {document_id} parsed: "
+            f"success={response.success}, chunks={response.total_chunks}, "
+            f"time={elapsed:.2f}s"
+        )
 
         return response
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception(f"Error parsing document {document_id}")
+        elapsed = time.time() - start_time
+        logger.exception(f"Error parsing document {document_id} after {elapsed:.2f}s")
         return ParseResponse(
             document_id=document_id,
             success=False,
@@ -214,6 +231,21 @@ async def supported_types() -> dict:
             "excel": "Excel spreadsheets (xlsx, xls, csv)",
             "ppt": "PowerPoint presentations",
         },
+    }
+
+
+@app.post("/admin/clear-cache")
+async def clear_cache() -> dict:
+    """
+    Clear parser cache to free up memory.
+
+    This endpoint can be called to clear cached parser instances
+    and free up memory. Parsers will be reloaded on next use.
+    """
+    clear_parser_cache()
+    return {
+        "success": True,
+        "message": "Parser cache cleared",
     }
 
 

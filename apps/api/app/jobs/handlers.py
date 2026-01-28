@@ -133,9 +133,12 @@ async def handle_document_parse(
         progress_callback: Progress update callback
 
     Returns:
-        Result dictionary with parsed content info
+        Result dictionary with parsed content info including parsed_content_path
     """
+    from pathlib import Path
     from apps.api.app.adapters.parser import ParserAdapter, DocumentType
+    from apps.api.app.services.readers import save_parsed_content
+    from apps.api.app.core.config import get_settings
 
     logger.info(f"Parsing document {document_id}")
 
@@ -143,6 +146,7 @@ async def handle_document_parse(
         await progress_callback(10, "Initializing parser")
 
     adapter = ParserAdapter()
+    settings = get_settings()
 
     # Read file
     with open(file_path, "rb") as f:
@@ -164,6 +168,28 @@ async def handle_document_parse(
         document_type=doc_type,
     )
 
+    if not result.success:
+        if progress_callback:
+            await progress_callback(100, "Parsing failed")
+        return {
+            "document_id": str(document_id),
+            "success": False,
+            "chunk_count": 0,
+            "page_count": 0,
+            "error_message": result.error_message,
+            "parsed_content_path": None,
+        }
+
+    if progress_callback:
+        await progress_callback(80, "Saving parsed content")
+
+    # Save parsed content to disk for reuse
+    parsed_dir = Path(settings.parsed_dir)
+    parsed_dir.mkdir(parents=True, exist_ok=True)
+    parsed_content_path = parsed_dir / f"{document_id}.json"
+
+    save_parsed_content(result, parsed_content_path)
+
     if progress_callback:
         await progress_callback(100, "Parsing complete")
 
@@ -173,4 +199,5 @@ async def handle_document_parse(
         "chunk_count": result.total_chunks,
         "page_count": result.page_count,
         "error_message": result.error_message,
+        "parsed_content_path": str(parsed_content_path),
     }

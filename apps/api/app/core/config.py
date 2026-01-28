@@ -81,6 +81,7 @@ class Settings(BaseSettings):
     # Storage paths
     data_dir: str = "data"
     uploads_dir: str = "data/uploads"
+    parsed_dir: str = "data/parsed"
 
 
 @lru_cache
