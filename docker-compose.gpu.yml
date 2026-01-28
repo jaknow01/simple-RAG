@@ -1,0 +1,31 @@
+# Docker Compose Override for GPU-accelerated Parser Service
+#
+# Usage:
+#   docker-compose -f docker-compose.yml -f docker-compose.gpu.yml up
+#
+# Prerequisites:
+#   1. NVIDIA GPU with CUDA support
+#   2. NVIDIA Docker runtime installed (nvidia-container-toolkit)
+#   3. Docker with GPU support enabled
+#
+# Verify GPU setup:
+#   docker run --rm --gpus all nvidia/cuda:12.1.0-base-ubuntu22.04 nvidia-smi
+
+services:
+  parser:
+    build:
+      context: .
+      dockerfile: services/parser/Dockerfile.gpu
+    environment:
+      - DEVICE=cuda:0
+      - PARALLEL_DEVICES=1
+      - CUDA_VISIBLE_DEVICES=0
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    # Alternative syntax for older Docker Compose versions:
+    # runtime: nvidia
