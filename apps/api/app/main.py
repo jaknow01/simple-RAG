@@ -7,14 +7,19 @@ chunking, embedding, retrieval, and evaluation strategies.
 
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from apps.api.app.api import api_router
 from apps.api.app.core.config import get_settings
+from apps.api.app.persistence.database import get_session
+from apps.api.app.persistence.repository import JobRepository
 from apps.api.app.schemas import ErrorResponse
 
 # Configure logging
@@ -25,6 +30,72 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def run_migrations():
+    """Run Alembic database migrations."""
+    try:
+        logger.info("Running database migrations...")
+
+        # Get the alembic.ini path (relative to the app directory)
+        alembic_ini_path = Path(__file__).parent.parent / "alembic.ini"
+
+        if not alembic_ini_path.exists():
+            logger.error(f"Alembic config not found at {alembic_ini_path}")
+            raise FileNotFoundError(f"Alembic config not found: {alembic_ini_path}")
+
+        # Create Alembic config
+        alembic_cfg = Config(str(alembic_ini_path))
+
+        # Run migrations to head
+        command.upgrade(alembic_cfg, "head")
+
+        logger.info("Database migrations completed successfully")
+    except Exception as e:
+        logger.error(f"Failed to run database migrations: {e}", exc_info=True)
+        raise
+
+
+async def cleanup_stuck_jobs():
+    """Clean up jobs that were stuck in RUNNING or PENDING state during shutdown."""
+    try:
+        logger.info("Checking for stuck jobs from previous session...")
+
+        async with get_session() as session:
+            job_repo = JobRepository(session)
+
+            # Get all running and pending jobs
+            running_jobs = await job_repo.get_running_jobs()
+            pending_jobs = await job_repo.get_pending_jobs()
+
+            stuck_jobs = running_jobs + pending_jobs
+
+            if not stuck_jobs:
+                logger.info("No stuck jobs found")
+                return
+
+            logger.warning(f"Found {len(stuck_jobs)} stuck jobs, marking as failed...")
+
+            # Mark each job as failed
+            for job in stuck_jobs:
+                await job_repo.update(
+                    job.id,
+                    status="failed",
+                    completed_at=datetime.utcnow(),
+                    error_message="Job was interrupted by system restart or shutdown",
+                    progress_message="Failed due to system restart",
+                )
+                logger.info(
+                    f"Marked stuck job as failed: {job.id} (type: {job.job_type}, "
+                    f"target: {job.target_type}/{job.target_id})"
+                )
+
+            # Session will auto-commit on context exit
+            logger.info(f"Successfully cleaned up {len(stuck_jobs)} stuck jobs")
+
+    except Exception as e:
+        logger.error(f"Failed to cleanup stuck jobs: {e}", exc_info=True)
+        # Don't raise - this shouldn't prevent app startup
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan manager."""
@@ -33,6 +104,12 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info(f"Starting {settings.app_name} v{settings.app_version}")
     logger.info(f"Environment: {settings.environment}")
+
+    # Run database migrations
+    run_migrations()
+
+    # Clean up stuck jobs from previous session
+    await cleanup_stuck_jobs()
 
     # Create data directories
     Path(settings.data_dir).mkdir(parents=True, exist_ok=True)

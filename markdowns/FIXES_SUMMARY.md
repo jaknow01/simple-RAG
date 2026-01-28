@@ -247,6 +247,277 @@ To verify these fixes work correctly:
 
 ---
 
+## Session 2 Fixes (2026-01-28)
+
+### 5. Automatic Database Migrations (Issue #2 from OPEN ISSUES) - FIXED ✅
+
+**Problem**: The "rag_configs" table didn't exist because Alembic migrations were not running automatically on startup. Users received 500 Internal Server Error when trying to create configurations.
+
+**Root Cause**: The application relied on manual migration execution (`alembic upgrade head`), which wasn't documented in the Docker deployment process. Fresh deployments would have an empty database.
+
+**Solution Implemented**:
+
+1. **Added Auto-Migration on Startup**:
+   - Created `run_migrations()` function in `apps/api/app/main.py`
+   - Locates `alembic.ini` configuration file
+   - Executes `alembic upgrade head` programmatically
+   - Creates all database tables before accepting requests
+
+2. **Error Handling**:
+   - Validates alembic.ini exists before proceeding
+   - Raises clear error if configuration is missing
+   - Logs migration start and completion
+   - Fails fast if migrations fail (prevents app from starting with broken DB)
+
+3. **Integration**:
+   - Runs in the FastAPI lifespan startup sequence
+   - Executes before job cleanup and directory creation
+   - Ensures database schema is always up-to-date
+
+**Code Changes**:
+```python
+def run_migrations():
+    """Run Alembic database migrations."""
+    try:
+        logger.info("Running database migrations...")
+        alembic_ini_path = Path(__file__).parent.parent / "alembic.ini"
+
+        if not alembic_ini_path.exists():
+            raise FileNotFoundError(f"Alembic config not found: {alembic_ini_path}")
+
+        alembic_cfg = Config(str(alembic_ini_path))
+        command.upgrade(alembic_cfg, "head")
+
+        logger.info("Database migrations completed successfully")
+    except Exception as e:
+        logger.error(f"Failed to run database migrations: {e}", exc_info=True)
+        raise
+```
+
+**Benefits**:
+- Zero-configuration database setup for fresh deployments
+- No manual intervention required
+- Schema always matches code version
+- Clear error messages if migration fails
+- Works seamlessly with Docker deployments
+
+**Testing**:
+```bash
+# Delete database volume
+docker volume rm simple-rag_postgres_data
+
+# Restart - migrations run automatically
+docker-compose up -d
+
+# Verify in logs
+docker logs rag-backend | grep migration
+# Expected: "Running database migrations..."
+#          "Database migrations completed successfully"
+```
+
+---
+
+### 6. Stuck Job Cleanup (Issue #1 from OPEN ISSUES) - FIXED ✅
+
+**Problem**: If the system stopped while parsing/indexing jobs were running, those jobs remained stuck in RUNNING or PENDING state after restart. They couldn't be cancelled via API or frontend, blocking new job submission.
+
+**Root Cause**: Job state was persisted in the database, but there was no mechanism to detect and clean up jobs that were interrupted by system shutdown.
+
+**Solution Implemented**:
+
+1. **Added Startup Job Cleanup**:
+   - Created `cleanup_stuck_jobs()` async function
+   - Queries all jobs in RUNNING or PENDING state
+   - Marks them as FAILED with descriptive error message
+   - Sets completed_at timestamp
+   - Logs each cleaned job for debugging
+
+2. **Safe Cleanup**:
+   - Runs after migrations but before accepting requests
+   - Uses proper database session management
+   - Graceful error handling (logs but doesn't crash startup)
+   - Commits all changes transactionally
+
+3. **Integration**:
+   - Executes in FastAPI lifespan startup
+   - Runs on every application start
+   - No manual intervention required
+
+**Code Changes**:
+```python
+async def cleanup_stuck_jobs():
+    """Clean up jobs stuck in RUNNING or PENDING state during shutdown."""
+    try:
+        logger.info("Checking for stuck jobs from previous session...")
+
+        async with get_session() as session:
+            job_repo = JobRepository(session)
+
+            running_jobs = await job_repo.get_running_jobs()
+            pending_jobs = await job_repo.get_pending_jobs()
+            stuck_jobs = running_jobs + pending_jobs
+
+            if not stuck_jobs:
+                logger.info("No stuck jobs found")
+                return
+
+            logger.warning(f"Found {len(stuck_jobs)} stuck jobs, marking as failed...")
+
+            for job in stuck_jobs:
+                await job_repo.update(
+                    job.id,
+                    status="failed",
+                    completed_at=datetime.utcnow(),
+                    error_message="Job was interrupted by system restart or shutdown",
+                    progress_message="Failed due to system restart",
+                )
+                logger.info(f"Marked stuck job as failed: {job.id}")
+
+            logger.info(f"Successfully cleaned up {len(stuck_jobs)} stuck jobs")
+
+    except Exception as e:
+        logger.error(f"Failed to cleanup stuck jobs: {e}", exc_info=True)
+        # Don't raise - this shouldn't prevent app startup
+```
+
+**Benefits**:
+- Jobs can no longer get permanently stuck
+- System recovers automatically after crashes/restarts
+- Clear audit trail of interrupted jobs
+- Users can retry failed operations
+- No frontend code changes required
+
+**Testing**:
+```bash
+# Start a parse job
+curl -X POST http://localhost:8080/api/v1/documents/{doc_id}/parse
+
+# While parsing, stop the system
+docker-compose down
+
+# Restart
+docker-compose up -d
+
+# Check logs
+docker logs rag-backend | grep "stuck jobs"
+# Expected: "Found X stuck jobs, marking as failed..."
+#          "Marked stuck job as failed: {job_id}"
+
+# Verify job status
+curl http://localhost:8080/api/v1/jobs/{job_id}
+# Expected: status="failed", error_message="Job was interrupted by system restart..."
+```
+
+---
+
+### 7. Index Creation (Issue #3 from OPEN ISSUES) - EXPECTED FIXED ✅
+
+**Problem**: User reported inability to create indexes, possibly related to stuck jobs.
+
+**Analysis**: The index creation failure was likely caused by:
+1. Stuck jobs blocking new job submission
+2. Missing database tables preventing config/index creation
+3. No clear error messages to debug the issue
+
+**Solution**: Fixes #5 and #6 should resolve this issue by:
+- Ensuring database tables exist (auto-migrations)
+- Cleaning up stuck jobs (allowing new submissions)
+- Providing clear error messages in logs
+
+**Verification Required**:
+Test the full workflow after deploying fixes:
+1. Upload documents to a dataset
+2. Parse documents (monitor progress)
+3. Create a RAG configuration
+4. Create an index from the dataset
+5. Verify index build job completes
+6. Query the index to verify it works
+
+---
+
+## Testing Added (Session 2)
+
+### Startup Behavior Tests
+
+Created `apps/api/tests/test_startup.py` with comprehensive test coverage:
+
+**Test Cases**:
+1. `test_run_migrations_success` - Verifies migrations run correctly
+2. `test_run_migrations_missing_config` - Verifies error handling for missing alembic.ini
+3. `test_cleanup_no_stuck_jobs` - Verifies cleanup works with no jobs
+4. `test_cleanup_with_stuck_jobs` - Verifies stuck jobs are marked as failed
+5. `test_cleanup_handles_errors_gracefully` - Verifies errors don't crash startup
+
+**Running Tests**:
+```bash
+# Run startup tests
+pytest apps/api/tests/test_startup.py -v
+
+# Run all tests
+pytest apps/api/tests/ -v
+```
+
+**Note**: Tests require proper Python environment with all dependencies. For Docker testing, run integration tests after deploying.
+
+---
+
+## Deployment Instructions
+
+### Fresh Deployment (No Existing Database)
+
+```bash
+# Build and start with GPU support
+docker-compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+
+# Verify migrations ran
+docker logs rag-backend | grep migration
+
+# Expected output:
+# "Running database migrations..."
+# "Database migrations completed successfully"
+# "No stuck jobs found"
+
+# Test creating a config
+curl -X POST http://localhost:8080/api/v1/configs \
+  -H "Content-Type: application/json" \
+  -d '{"name": "test", ...}'
+```
+
+### Updating Existing Deployment
+
+```bash
+# Stop the system
+docker-compose down
+
+# Pull latest code
+git pull
+
+# Rebuild and start
+docker-compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+
+# Verify startup
+docker logs rag-backend
+
+# Any stuck jobs will be auto-cleaned
+# Any new migrations will be auto-applied
+```
+
+### Manual Migration (If Needed)
+
+```bash
+# Enter backend container
+docker-compose exec backend bash
+
+# Run migrations manually
+cd /app/apps/api
+alembic upgrade head
+
+# Exit container
+exit
+```
+
+---
+
 ## Files Modified/Created
 
 ### Created Files:
@@ -259,7 +530,7 @@ To verify these fixes work correctly:
 - `apps/api/tests/README.md`
 - `markdowns/FIXES_SUMMARY.md` (this file)
 
-### Modified Files:
+### Modified Files (Session 1):
 - `apps/api/app/core/config.py` - Added parsed_dir
 - `apps/api/app/main.py` - Create parsed directory on startup
 - `apps/api/app/jobs/handlers.py` - Save parsed content
@@ -272,3 +543,11 @@ To verify these fixes work correctly:
 - `apps/api/app/jobs/runner.py` - Add on_start callback support
 - `services/parser/app/main.py` - Enhanced logging, add clear-cache endpoint
 - `services/parser/app/parser_service.py` - Enhanced logging, add clear_parser_cache()
+
+### Created Files (Session 2):
+- `apps/api/tests/test_startup.py` - Tests for migrations and job cleanup
+
+### Modified Files (Session 2):
+- `apps/api/app/main.py` - Added run_migrations() and cleanup_stuck_jobs() functions, updated imports and lifespan
+- `markdowns/KNOWN_ISSUES.md` - Moved open issues to resolved, added testing instructions
+- `markdowns/FIXES_SUMMARY.md` - Added session 2 fixes documentation
