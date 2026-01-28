@@ -243,3 +243,94 @@ To properly test the full workflow, need to:
 2. Upload new documents
 3. Parse with the new 1800s timeout
 4. Then build index with properly parsed documents
+---
+
+## ✅ VERIFIED FIXES (E2E Test #2: 2026-01-28 23:23)
+
+### Timeout Fix Verification
+
+**Test Setup:**
+- Created fresh configuration (ID: e62bd984-8c71-4050-b609-27933b717ad9)
+- Created fresh dataset (ID: fb2761e3-6cd0-403b-a61e-1ac1d6dd19da)
+- Uploaded same 2 AAPL PDFs (2023 Q2 - 263KB, 2022 Q3 - 266KB)
+- Parser timeout increased from 300s to 1800s
+
+**Results:**
+- ✅ **Timeout fix CONFIRMED WORKING**
+  - Document 1: Completed in 320.68s (well under 1800s limit)
+  - Document 2: Completed in 327.62s (well under 1800s limit)
+  - No timeout errors in backend
+  - Jobs completed with status="succeeded"
+
+**However, discovered critical new issue:**
+
+---
+
+## 🔴 BLOCKING ISSUES (E2E Test #2)
+
+### 7. **[CRITICAL - BLOCKER]** DeepDoc Parser has bugs preventing PDF parsing
+
+**Problem**: The DeepDoc/RAGFlow parser library has internal bugs that cause parsing to fail on standard PDF documents
+
+**Evidence from logs:**
+```
+Document 1de2ba44-1fe3-42ba-a118-bacd7fcb854c parsed: success=False, chunks=0, time=320.68s
+
+Error in deepdoc/parser/pdf_parser.py line 1426:
+AssertionError: assert len(self.page_cum_height) == len(self.page_images) + 1
+
+Document cbf5607c-0a4c-4758-94fd-8368dfe222f3 parsed: success=False, chunks=0, time=327.62s
+
+Error in deepdoc/parser/pdf_parser.py line 1376:
+AttributeError: 'numpy.ndarray' object has no attribute 'append'
+```
+
+**Observed behavior:**
+- Parser completes execution but returns success=False
+- No chunks extracted (chunk_count=0)
+- No parsed content saved
+- Jobs marked as "succeeded" but with "Parsing failed" message
+- Documents left in broken state
+
+**Impact**: **SYSTEM IS COMPLETELY BLOCKED**
+- Cannot parse ANY PDF documents successfully
+- Tried with 2 different small, standard quarterly report PDFs (AAPL)
+- Both failed with different DeepDoc internal errors
+- No workaround available without fixing DeepDoc library
+
+**Root cause**: Bugs in the `deepdoc/parser/pdf_parser.py` library:
+1. Line 1426: Invalid assertion about page heights and images
+2. Line 1376: Code tries to call .append() on numpy array instead of Python list
+
+**This is a third-party library issue** (RAGFlow's DeepDoc), not our code
+
+**Suggested fixes:**
+1. **Immediate**: Report bugs to RAGFlow/DeepDoc maintainers
+2. **Short-term**: Add fallback parser (PyPDF, pdfplumber, or LlamaIndex's built-in PDF parser)
+3. **Medium-term**: Fork and patch DeepDoc library
+4. **Long-term**: Replace DeepDoc with more stable parser (LlamaParse, Unstructured.io)
+
+**Alternative parsers to consider:**
+- LlamaParse (paid, high quality)
+- Unstructured.io (open source, enterprise-ready)
+- PyMuPDF + marker (open source, good for academic papers)
+- LlamaIndex built-in PDFReader (simpler, less features)
+
+---
+
+## End-to-End Test #2 Summary
+
+**Test performed**: Fresh configuration → Fresh dataset → Upload 2 PDFs → Parse with 1800s timeout → Attempt index build
+
+**Results:**
+- ✅ Configuration created successfully
+- ✅ Dataset created successfully
+- ✅ Documents uploaded successfully
+- ✅ **Parser timeout fix VERIFIED WORKING** (320s, 327s < 1800s limit)
+- ❌ **PARSING FAILED due to DeepDoc library bugs**
+- ⏸️  Index creation not attempted (no parsed content available)
+
+**Conclusion**:
+- **Timeout issue**: ✅ RESOLVED (confirmed working)
+- **System status**: ❌ **BLOCKED by DeepDoc parser bugs**
+- **Next action required**: Replace or fix DeepDoc parser before system can function
