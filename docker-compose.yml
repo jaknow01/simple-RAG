@@ -64,7 +64,7 @@ services:
       - ENABLE_CPU_FALLBACK=true
       - CPU_FALLBACK_THRESHOLD=3
       # Conservative batch size
-      - OCR_BATCH_SIZE=8
+      - OCR_BATCH_SIZE=4
     deploy:
       resources:
         reservations:
