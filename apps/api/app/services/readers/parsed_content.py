@@ -67,6 +67,11 @@ class ParsedContentReader(BaseReader):
             text = chunk.get("text", "")
             chunk_meta = chunk.get("metadata", {})
 
+            # Skip chunks with empty or whitespace-only text
+            if not text or not text.strip():
+                logger.debug(f"Skipping empty chunk at index {chunk_meta.get('chunk_index', 0)}")
+                continue
+
             metadata = {
                 **base_metadata,
                 "chunk_index": chunk_meta.get("chunk_index", 0),

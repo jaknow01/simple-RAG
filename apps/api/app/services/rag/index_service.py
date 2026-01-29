@@ -112,7 +112,17 @@ class IndexService:
                     doc_info=doc_info,
                     config=config,
                 )
-                all_nodes.extend(nodes)
+                # Filter out nodes with empty text
+                valid_nodes = [
+                    node for node in nodes
+                    if hasattr(node, 'text') and node.text and node.text.strip()
+                ]
+                if len(nodes) != len(valid_nodes):
+                    logger.warning(
+                        f"Filtered out {len(nodes) - len(valid_nodes)} empty nodes "
+                        f"from document {doc_info.get('filename', 'unknown')}"
+                    )
+                all_nodes.extend(valid_nodes)
             except Exception as e:
                 logger.error(f"Failed to process document: {e}")
                 # Continue with other documents
@@ -122,6 +132,20 @@ class IndexService:
             raise ValueError("No nodes generated from documents")
 
         report(75, f"Generated {len(all_nodes)} chunks")
+
+        # Final validation: ensure all nodes have non-empty text
+        invalid_nodes = [
+            i for i, node in enumerate(all_nodes)
+            if not hasattr(node, 'text') or not node.text or not node.text.strip()
+        ]
+        if invalid_nodes:
+            logger.error(
+                f"Found {len(invalid_nodes)} invalid nodes at indices: {invalid_nodes[:10]}"
+            )
+            raise ValueError(
+                f"Cannot build index: {len(invalid_nodes)} nodes have empty text. "
+                "This would result in invalid embeddings."
+            )
 
         # 6. Build index
         report(80, "Building vector index")
