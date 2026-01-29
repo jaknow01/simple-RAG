@@ -1288,6 +1288,7 @@ class RAGFlowPdfParser:
             logging.exception("total_page_number")
 
     def __images__(self, fnm, zoomin=3, page_from=0, page_to=299, callback=None):
+        logging.info(f"DEBUG: __images__ called with zoomin={zoomin}, page_from={page_from}, page_to={page_to}")
         self.lefted_chars = []
         self.mean_height = []
         self.mean_width = []
@@ -1296,6 +1297,7 @@ class RAGFlowPdfParser:
         self.page_cum_height = [0]
         self.page_layout = []
         self.page_from = page_from
+        logging.info(f"DEBUG: Initialized page_cum_height={self.page_cum_height}, type={type(self.page_cum_height)}")
         start = timer()
         try:
             with sys.modules[LOCK_KEY_pdfplumber]:
@@ -1415,6 +1417,7 @@ class RAGFlowPdfParser:
         asyncio.run(__img_ocr_launcher())
 
         logging.info(f"__images__ {len(self.page_images)} pages cost {timer() - start}s")
+        logging.info(f"DEBUG: After OCR processing - len(page_cum_height)={len(self.page_cum_height)}, len(page_images)={len(self.page_images)}, len(mean_height)={len(self.mean_height)}")
 
         if not self.is_english and not any([c for c in self.page_chars]) and self.boxes:
             bxes = [b for bxs in self.boxes for b in bxs]
@@ -1422,8 +1425,16 @@ class RAGFlowPdfParser:
 
         logging.debug(f"Is it English: {self.is_english}")
 
+        # DEBUG: Log counts before cumsum and assertion
+        logging.info(f"DEBUG: Before cumsum - len(page_cum_height)={len(self.page_cum_height)}, len(page_images)={len(self.page_images)}")
+        logging.info(f"DEBUG: page_cum_height type={type(self.page_cum_height)}, first 3 elements={self.page_cum_height[:3] if len(self.page_cum_height) >= 3 else self.page_cum_height}")
+
         self.page_cum_height = np.cumsum(self.page_cum_height)
-        assert len(self.page_cum_height) == len(self.page_images) + 1
+
+        logging.info(f"DEBUG: After cumsum - len(page_cum_height)={len(self.page_cum_height)}, len(page_images)={len(self.page_images)}")
+        logging.info(f"DEBUG: Assertion check: {len(self.page_cum_height)} == {len(self.page_images)} + 1 = {len(self.page_images) + 1}")
+
+        assert len(self.page_cum_height) == len(self.page_images) + 1, f"Page count mismatch: page_cum_height has {len(self.page_cum_height)} elements, expected {len(self.page_images) + 1} (page_images={len(self.page_images)})"
         if len(self.boxes) == 0 and zoomin < 9:
             self.__images__(fnm, zoomin * 3, page_from, page_to, callback)
 

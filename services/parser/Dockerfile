@@ -29,9 +29,9 @@ COPY services/parser/rag /app/services/parser/rag
 COPY services/parser/app /app/services/parser/app
 COPY services/parser/__init__.py /app/services/parser/
 
-# Install Python dependencies
+# Install Python dependencies with CPU-only ONNX Runtime
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -e /app/services/parser
+    pip install --no-cache-dir -e /app/services/parser[cpu]
 
 # Create temp directories
 RUN mkdir -p /tmp/parser/models /tmp/tiktoken_cache

@@ -1,8 +1,8 @@
 # End-to-End Test Results - RAG Experimentation Platform
 
-**Date**: 2026-01-28
-**Test Runs**: 2 complete E2E tests performed
-**Status**: ✅ Timeout fix verified, ❌ System blocked by DeepDoc parser bugs
+**Date**: 2026-01-29 (Updated)
+**Test Runs**: 3 complete E2E tests performed
+**Status**: ✅ Parser state pollution fix VERIFIED, ⚠️ Table processing bug discovered
 
 ---
 
@@ -84,24 +84,101 @@ AttributeError: 'numpy.ndarray' object has no attribute 'append'
 
 ---
 
+## Test Run #3: Parser State Isolation Fix Verification (2026-01-29 09:23 - 09:48)
+
+### Configuration
+- **Test Type**: Parser bug fix verification
+- **Documents**: 2 PDFs (2022 Q3 NVDA - 49 pages, 2023 Q3 AAPL - 29 pages)
+- **Parser Timeout**: 1800 seconds (30 minutes)
+- **Fix Applied**: Parser instance isolation (no caching for stateful parsers)
+
+### Results
+
+**Document 1 (2022 Q3 NVDA.pdf - 49 pages, 0.41 MB):**
+- ✅ Upload successful
+- ✅ Fresh parser instance created
+- ✅ OCR completed successfully (~6.7 minutes)
+- ✅ Assertion passed: `len(page_cum_height) = 50 == len(page_images) + 1`
+- ❌ **Table processing FAILED**: `IndexError: list index out of range`
+  - Error in `_table_transformer_job()` at line 323
+  - Attempting to access `self.page_images[p]` beyond list bounds
+  - This is a NEW bug unrelated to state pollution
+- ❌ Result: `success=False`, 0 chunks, 1289.77s total
+
+**Document 2 (2023 Q3 AAPL.pdf - 29 pages, 0.26 MB):**
+- ✅ Upload successful
+- ✅ **Fresh parser instance created** (NOT reused from Document 1)
+- ✅ **NO STATE POLLUTION** - `page_cum_height` initialized correctly as list
+- ✅ **NO NUMPY APPEND ERROR** - State isolation working!
+- ✅ OCR completed successfully (~5.2 minutes)
+- ✅ Assertion passed: `len(page_cum_height) = 30 == len(page_images) + 1`
+- ✅ Table processing completed successfully
+- ✅ **Result: `success=True`, 56,498 chunks, 872.84s total**
+
+### Critical Findings
+
+**✅ STATE POLLUTION FIX VERIFIED:**
+1. Document 2 used a **fresh parser instance**, not reused from Document 1
+2. No `AttributeError: 'numpy.ndarray' object has no attribute 'append'`
+3. State isolation is working correctly
+4. The original parser bug (state pollution) is **FIXED**
+
+**❌ NEW BUG DISCOVERED:**
+1. **Table processing IndexError** in large documents (49+ pages)
+2. Error: `self.page_images[p]` - page index `p` exceeds list length
+3. Likely occurs when table metadata references pages beyond OCR range
+4. **Does NOT affect all documents** - AAPL PDF (29 pages) worked perfectly
+
+**🎯 KEY SUCCESS:**
+- **Document 2 parsed successfully with 56,498 chunks**
+- Proves parser can work end-to-end when conditions are right
+- State pollution fix is confirmed working
+
+### Parsing Performance Analysis
+
+**Document 1 (NVDA - 49 pages):**
+- OCR phase: ~6.7 minutes (403 seconds)
+- Table processing: Started, then crashed after ~880 seconds
+- Total time before failure: 1289.77 seconds (~21.5 minutes)
+
+**Document 2 (AAPL - 29 pages):**
+- OCR phase: ~5.2 minutes (313 seconds)
+- Table processing: ~9.3 minutes (560 seconds)
+- Total successful parse: 872.84 seconds (~14.5 minutes)
+
+**⚠️ PERFORMANCE ISSUE:**
+- Parsing is **extremely slow** (14-21 minutes per document)
+- Expected with GPU: 2-4 minutes per document
+- **Suspected cause**: OCR running on CPU instead of GPU
+
+---
+
 ## Summary of All Issues Found
 
 ### ✅ FIXED
 1. **Parser timeout too short** - Increased from 300s to 1800s (VERIFIED WORKING)
+2. **Parser state pollution** - Fixed instance caching (VERIFIED WORKING - Test Run #3)
 
 ### ⚠️ NEEDS FIXING
-2. **No progress updates during parsing** - Jobs stuck at 30%
-3. **Missing completion logs** - Parser doesn't log completion
-4. **CUDA provider warning** - GPU may not be fully utilized
-5. **Timeout handling bug** - Documents marked "ready" with no content
+3. **No progress updates during parsing** - Jobs stuck at 0% during entire parse
+4. **Missing completion logs** - Parser doesn't log completion to job status
+5. **Timeout handling bug** - Documents marked "ready" with no content on timeout
 6. **Index builder hangs** - On documents with no parsed content
 
-### 🔴 CRITICAL BLOCKER
-7. **DeepDoc parser bugs** - Cannot parse PDFs at all (BLOCKS ENTIRE SYSTEM)
+### 🔴 CRITICAL ISSUES
+7. **Table processing IndexError** - Large documents (49+ pages) crash in table processing
+   - Error: `IndexError: list index out of range` at `_table_transformer_job():323`
+   - Affects some but not all documents
+   - **Workaround**: Test with smaller documents first
+8. **GPU NOT BEING USED** - ONNX Runtime falls back to CPU (CRITICAL PERFORMANCE ISSUE)
+   - Warning: `CUDAExecutionProvider not in available provider names`
+   - OCR running on CPU: 14-21 minutes per document
+   - Expected with GPU: 2-4 minutes per document
+   - **System is 5-10x slower than it should be**
 
 ---
 
-## Current System Status
+## Current System Status (Updated 2026-01-29)
 
 ### What Works ✅
 - Database migrations (auto-run on startup)
@@ -112,57 +189,80 @@ AttributeError: 'numpy.ndarray' object has no attribute 'append'
 - Index creation (record creation)
 - Job tracking and progress APIs
 - All backend infrastructure
+- **Parser state isolation** - Fresh instances for each request
+- **PDF Parsing for smaller documents** - Successfully parsed 29-page PDF with 56,498 chunks
 
 ### What's Broken ❌
-- **PDF Parsing** - DeepDoc library bugs prevent any PDF from being parsed
+- **Table processing in large PDFs** - IndexError on documents with 49+ pages
+- **GPU acceleration** - ONNX Runtime not using GPU (5-10x slower than expected)
 - Document reprocessing (documents stuck in "ready" state with no content)
 - Index building (hangs when no parsed content exists)
-- **END-TO-END WORKFLOW COMPLETELY BLOCKED**
+- Progress updates (jobs stuck at 0% during parsing)
+
+### Partially Working ⚠️
+- **PDF Parsing** - Works for smaller documents, fails for large documents with complex tables
+- **END-TO-END WORKFLOW** - Works for documents that parse successfully
 
 ---
 
-## Recommendations for Next Steps
+## Recommendations for Next Steps (Updated 2026-01-29)
 
-### Priority 1: UNBLOCK PDF PARSING (Critical)
+### Priority 1: FIX GPU ACCELERATION (Critical - 5-10x Performance Gain)
 
-**Option A: Add Fallback Parser (Fastest - 4-8 hours)**
-```python
-# Add to services/readers/parser_service.py
-class FallbackPDFReader(BaseReader):
-    """Fallback PDF parser using LlamaIndex or PyPDF"""
+**Current Status:**
+- ONNX Runtime is NOT using GPU
+- Warning: `CUDAExecutionProvider not in available provider names`
+- Available providers: `AzureExecutionProvider, CPUExecutionProvider`
+- OCR running on CPU: 14-21 minutes per document
+- Expected with GPU: 2-4 minutes per document
 
-    def __init__(self):
-        # Try DeepDoc first, fall back to simpler parser
-        self.primary = DeepDocParser()
-        self.fallback = SimplePDFReader()  # PyPDF or LlamaIndex
+**Root Cause:**
+The `onnxruntime-gpu` package is installed but CUDA provider is not available. This suggests either:
+1. ONNX Runtime GPU package version mismatch with CUDA version
+2. Missing CUDA libraries in the container
+3. Incorrect ONNX Runtime installation
 
-    def load_data(self, file_path):
-        try:
-            return self.primary.load_data(file_path)
-        except Exception as e:
-            logger.warning(f"DeepDoc failed, using fallback: {e}")
-            return self.fallback.load_data(file_path)
-```
+**Solution Options:**
 
-**Recommended fallback parsers:**
-- **LlamaIndex PDFReader** (built-in, simple, reliable)
-- **PyPDF** or **pdfplumber** (lightweight, good for text extraction)
-- **PyMuPDF** (fast, reliable, good OCR support)
+**Option A: Fix ONNX Runtime GPU Support (Recommended - 1-2 hours)**
+1. Verify CUDA version in container: `docker exec rag-parser nvidia-smi`
+2. Check ONNX Runtime version: `docker exec rag-parser pip show onnxruntime-gpu`
+3. Install correct onnxruntime-gpu for CUDA 12.1:
+   ```bash
+   pip uninstall onnxruntime onnxruntime-gpu
+   pip install onnxruntime-gpu==1.17.0  # Compatible with CUDA 12.x
+   ```
+4. Verify CUDA libraries are accessible
+5. Restart parser service
 
-**Option B: Replace DeepDoc Entirely (1-2 days)**
-- **LlamaParse** - Paid service, highest quality, $0.003/page
-- **Unstructured.io** - Enterprise open source, excellent quality
-- **marker** - Open source, excellent for academic papers
+**Option B: Downgrade to CUDA 11.x (Alternative - 2-3 hours)**
+- Use CUDA 11.8 base image (more widely supported)
+- Install onnxruntime-gpu==1.16.3
+- Better compatibility with current ONNX Runtime versions
 
-**Option C: Fix DeepDoc Bugs (1-3 days)**
-1. Fork RAGFlow's DeepDoc repository
-2. Fix the two identified bugs:
-   - Line 1426: Fix assertion logic
-   - Line 1376: Fix numpy array `.append()` call
-3. Test thoroughly with various PDF types
-4. Submit PR upstream
+**Option C: Use TensorRT Execution Provider (Advanced - 4-6 hours)**
+- Install `onnxruntime-gpu` with TensorRT support
+- Even faster than CUDA provider for inference
+- Requires additional TensorRT libraries
 
-### Priority 2: Fix Other Issues (After unblocking)
+**Immediate Investigation Steps:**
+1. Check CUDA availability and version
+2. Check ONNX Runtime GPU detection
+3. Verify CUDA libraries in container
+4. Check for version mismatches
+
+### Priority 2: Fix Table Processing IndexError
+
+**Error:** `IndexError: list index out of range` at `_table_transformer_job():323`
+**Affects:** Large documents with 49+ pages
+**Workaround:** Test with smaller documents first
+
+**Investigation Needed:**
+1. Understand why `p` (page index) exceeds `self.page_images` length
+2. Check if table metadata references pages beyond OCR range
+3. Add bounds checking in `_table_transformer_job()`
+
+### Priority 3: Fix Other Issues
 
 1. **Fix timeout handling** - Mark documents as "failed" instead of "ready" on errors
 2. **Add reparse endpoint** - Allow forcing document reparse

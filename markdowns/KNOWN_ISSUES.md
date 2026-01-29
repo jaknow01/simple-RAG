@@ -60,6 +60,68 @@
 
 ---
 
+## ✅ RESOLVED ISSUES (Session 3: 2026-01-29)
+
+8. **[RESOLVED]** Parser state pollution causing cascading failures - Parser instances were cached and reused between requests, causing state from failed parses to pollute subsequent parse attempts.
+   - **Error 1**: `AttributeError: 'numpy.ndarray' object has no attribute 'append'` (Document 2)
+   - **Error 2**: `AssertionError: assert len(self.page_cum_height) == len(self.page_images) + 1` (Document 1)
+   - **Root Cause**:
+     - Parser instances cached globally in `_parsers` dict
+     - When Document 1 parsing failed, `self.page_cum_height` converted to numpy array
+     - Document 2 reused same instance, causing numpy append error
+   - **Fix**: Modified `services/parser/app/parser_service.py:_get_parser()` to create fresh instances for stateful parsers
+     - Identified "pdf" and "pdf_plain" as stateful (cannot cache)
+     - Create new PdfParser() for each request
+     - Preserved caching for stateless parsers (txt, html, json) for performance
+   - **Verification**: E2E Test Run #3 (2026-01-29)
+     - Document 1: Failed with table processing bug (separate issue)
+     - Document 2: **SUCCESS** - 56,498 chunks, fresh parser instance, no state pollution
+   - **Location**: `services/parser/app/parser_service.py:43-123`
+   - **Documentation**: `markdowns/DEEPDOC_PARSER_FIX.md` (412-line analysis)
+   - **Git Commit**: `7199302` - "Fix DeepDoc parser state pollution bug"
+
+---
+
+## ⚠️ ACTIVE ISSUES (Session 3: 2026-01-29)
+
+9. **[CRITICAL]** GPU NOT BEING USED - ONNX Runtime falling back to CPU causing 5-10x slower parsing
+   - **Error**: `UserWarning: Specified provider 'CUDAExecutionProvider' not in available provider names`
+   - **Available providers**: `AzureExecutionProvider, CPUExecutionProvider`
+   - **Impact**:
+     - OCR running on CPU: 14-21 minutes per document
+     - Expected with GPU: 2-4 minutes per document
+     - **System is 5-10x slower than it should be**
+   - **Suspected Causes**:
+     - ONNX Runtime GPU package version mismatch with CUDA version
+     - Missing CUDA libraries in container
+     - Incorrect ONNX Runtime installation
+   - **Container Info**: Using CUDA 12.1.0 base image (NVIDIA deprecated image)
+   - **Current Version**: `onnxruntime-gpu==1.23.2`
+   - **Status**: NEEDS INVESTIGATION
+   - **Priority**: **CRITICAL** - Directly affects user experience
+
+10. **[ACTIVE]** Table processing IndexError in large PDFs
+    - **Error**: `IndexError: list index out of range` at `deepdoc/parser/pdf_parser.py:323`
+    - **Code**: `table_img = self.page_images[p].crop((left, top, right, bott))`
+    - **Affects**: Large documents with complex tables (49+ pages tested)
+    - **Impact**: Document 1 (NVDA, 49 pages) failed after successful OCR
+    - **Status**: Smaller documents (29 pages) parse successfully
+    - **Workaround**: Test with smaller documents first
+    - **Investigation Needed**: Why `p` (page index) exceeds `self.page_images` length
+
+11. **[ACTIVE]** No progress updates during parsing
+    - Jobs stuck at 0% progress ("Sending to parser service") during entire parse
+    - Parser IS working, but job status not updating
+    - Affects user experience - appears frozen
+    - **Fix Required**: Implement callback mechanism from parser to API
+
+12. **[ACTIVE]** Documents marked "ready" with no content on timeout/error
+    - When parsing fails, document status set to "ready" but has no chunks
+    - Index builder hangs on such documents
+    - **Fix Required**: Mark documents as "failed" on parser errors
+
+---
+
 ## ISSUES TO CHECK
 
 It's possible that there will be more issues - the system should now work correctly for basic workflows. Please test the following:

@@ -26,7 +26,8 @@ dependencies = [
     "scikit-learn>=1.4.0",
     "shapely>=2.0.0",
     "xgboost>=2.0.0,<3.0.0",
-    "onnxruntime>=1.17.0",
+    # NOTE: onnxruntime moved to optional dependencies (cpu/gpu)
+    # to avoid conflicts between CPU and GPU versions
     "huggingface-hub>=0.20.0",
     # Tokenization
     "tiktoken>=0.7.0",
@@ -40,6 +41,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+cpu = [
+    "onnxruntime>=1.17.0",
+]
 gpu = [
     "torch>=2.0.0",
     "onnxruntime-gpu>=1.17.0",
