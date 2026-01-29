@@ -56,6 +56,8 @@ class QdrantVectorStore(VectorStoreProvider):
         kwargs: dict[str, Any] = {
             "collection_name": config.collection_name,
             "client": self.client,
+            "dense_vector_name": config.dense_vector_name,
+            "sparse_vector_name": config.sparse_vector_name,
         }
 
         # Configure for hybrid search if enabled
@@ -173,36 +175,62 @@ class QdrantVectorStore(VectorStoreProvider):
         return mapping.get(metric.lower(), models.Distance.COSINE)
 
     @staticmethod
-    def _default_sparse_fn(text: str) -> tuple[list[int], list[float]]:
+    def _default_sparse_fn(text: str | list[str]) -> tuple[list[int] | list[list[int]], list[float] | list[list[float]]]:
         """
         Default sparse vector function using simple term frequency.
 
         For production, consider using a proper BM25 implementation.
+
+        Args:
+            text: Either a string or list of strings to convert to sparse vector(s)
+
+        Returns:
+            - If text is a string: (indices, values) where indices is list[int] and values is list[float]
+            - If text is a list: (batch_indices, batch_values) where batch_indices is list[list[int]]
+              and batch_values is list[list[float]]
         """
-        # Simple term frequency based sparse representation
         from collections import Counter
         import re
 
-        # Tokenize
-        tokens = re.findall(r"\w+", text.lower())
-        if not tokens:
-            return [], []
+        def process_single_text(single_text: str) -> tuple[list[int], list[float]]:
+            """Process a single text string into sparse vector."""
+            # Convert to string if needed
+            if not isinstance(single_text, str):
+                single_text = str(single_text) if single_text else ""
 
-        # Count term frequencies
-        term_counts = Counter(tokens)
+            # Tokenize
+            tokens = re.findall(r"\w+", single_text.lower())
+            if not tokens:
+                return [], []
 
-        # Create vocabulary mapping (hash-based for simplicity)
-        indices = []
-        values = []
+            # Count term frequencies
+            term_counts = Counter(tokens)
 
-        for term, count in term_counts.items():
-            # Use hash as index (bounded to reasonable range)
-            idx = hash(term) % 30000
-            indices.append(idx)
-            # TF value (could be improved with TF-IDF)
-            values.append(float(count) / len(tokens))
+            # Create vocabulary mapping (hash-based for simplicity)
+            indices = []
+            values = []
 
-        return indices, values
+            for term, count in term_counts.items():
+                # Use hash as index (bounded to reasonable range)
+                idx = hash(term) % 30000
+                indices.append(idx)
+                # TF value (could be improved with TF-IDF)
+                values.append(float(count) / len(tokens))
+
+            return indices, values
+
+        # Handle batch input (list of strings)
+        if isinstance(text, list):
+            batch_indices = []
+            batch_values = []
+            for single_text in text:
+                indices, values = process_single_text(single_text)
+                batch_indices.append(indices)
+                batch_values.append(values)
+            return batch_indices, batch_values
+
+        # Handle single string input
+        return process_single_text(text)
 
 
 def get_qdrant_provider(client: QdrantClient | None = None) -> QdrantVectorStore:
