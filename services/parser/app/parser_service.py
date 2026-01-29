@@ -23,7 +23,7 @@ if str(_service_root) not in sys.path:
 os.environ.setdefault("RAG_PROJECT_BASE", str(_service_root.parent.parent))
 
 from common.token_utils import num_tokens_from_string
-from rag.nlp import find_codec
+from rag.nlp import find_codec, naive_merge
 
 from .config import get_settings
 from .schemas import (
@@ -387,7 +387,19 @@ class ParserService:
                                 }])
                         else:
                             parsed_chunks.append([str(box), {}])
-                    chunks = parsed_chunks
+                    # Use RAGFlow's native naive_merge to group boxes into proper chunks
+                    # This handles the case where DeepDoc returns character-level or word-level boxes
+                    logger.info(f"PDF parser returned {len(parsed_chunks)} boxes, merging with chunk_size={chunk_size}")
+
+                    # Convert to format expected by naive_merge: list of (text, position) tuples
+                    sections_for_merge = [(chunk[0], "") for chunk in parsed_chunks if chunk[0]]
+
+                    # Use RAGFlow's native merging function
+                    merged_texts = naive_merge(sections_for_merge, chunk_token_num=chunk_size, delimiter="\n。；！？")
+
+                    # Convert back to [text, metadata] format
+                    chunks = [[text, {"type": "text"}] for text in merged_texts if text]
+                    logger.info(f"After merging: {len(chunks)} chunks")
 
                     # Add tables as separate chunks
                     for table in tables:
