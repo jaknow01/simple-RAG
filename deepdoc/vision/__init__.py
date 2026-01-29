@@ -14,12 +14,24 @@
 #  limitations under the License.
 #
 import io
+import os
 import sys
 import threading
 
 import pdfplumber
 
-from .ocr import OCR
+# Import HybridOCR if CPU fallback is enabled
+_enable_cpu_fallback = os.environ.get("ENABLE_CPU_FALLBACK", "true").lower() == "true"
+
+if _enable_cpu_fallback:
+    from .hybrid_ocr import HybridOCR as OCR
+    import logging
+    logging.getLogger(__name__).info("Using HybridOCR with CPU fallback enabled")
+else:
+    from .ocr import OCR as OCR
+    import logging
+    logging.getLogger(__name__).info("Using standard OCR (no CPU fallback)")
+
 from .recognizer import Recognizer
 from .layout_recognizer import AscendLayoutRecognizer
 from .layout_recognizer import LayoutRecognizer4YOLOv10 as LayoutRecognizer

@@ -23,6 +23,7 @@ if str(_service_root) not in sys.path:
     sys.path.insert(0, str(_service_root))
 
 from .config import get_settings
+from .gpu_utils import apply_gpu_config
 from .parser_service import get_parser_service, detect_document_type, clear_parser_cache
 from .schemas import (
     DocumentType,
@@ -48,6 +49,11 @@ async def lifespan(app: FastAPI):
     logger.info(f"Starting {settings.service_name}")
     os.makedirs(settings.temp_dir, exist_ok=True)
     os.makedirs(settings.model_cache_dir, exist_ok=True)
+
+    # Configure GPU memory dynamically based on available hardware
+    # MUST be done before loading ONNX models
+    logger.info("Configuring GPU memory allocation...")
+    apply_gpu_config()
 
     # Initialize parser service (lazy loads parsers on first use)
     get_parser_service()

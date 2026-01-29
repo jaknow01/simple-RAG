@@ -54,13 +54,17 @@ services:
       - parser_models:/tmp/parser/models
       - ./deepdoc:/app/deepdoc:ro
     environment:
-      - DEVICE=cpu
+      - DEVICE=${DEVICE:-cuda:0}
       - PARALLEL_DEVICES=${PARALLEL_DEVICES:-1}
       - HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}
       - RAG_PROJECT_BASE=/app
-      # CPU mode - no GPU memory issues, 100% data integrity
-      # Trade-off: 10-20x slower but no data loss
-      # GPU was losing data due to BFCArena fragmentation (unfixable)
+      # GPU Memory: Auto-configured (80% of available, divided by 3 models)
+      # Example: 6GB GPU -> 4.8GB total -> 1.6GB per model
+      # CPU Fallback: Enabled - ensures ZERO data loss on GPU OOM
+      - ENABLE_CPU_FALLBACK=true
+      - CPU_FALLBACK_THRESHOLD=3
+      # Conservative batch size
+      - OCR_BATCH_SIZE=8
     deploy:
       resources:
         reservations:
