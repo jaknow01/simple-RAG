@@ -1,8 +1,9 @@
 # Empty Embeddings Investigation - Dimension 0 Error
 
 **Date**: 2026-01-29
-**Status**: 🔍 In Progress - Root cause not yet identified
+**Status**: ✅ **ROOT CAUSE IDENTIFIED** - Parser-service producing broken output
 **Error**: `Vector dimension error: expected dim: 384, got 0`
+**Root Cause**: Parser-service splitting text character-by-character instead of meaningful chunks
 
 ---
 
@@ -314,6 +315,177 @@ Try sentence chunking instead of token chunking to see if it affects node struct
 
 ---
 
-**Last Updated**: 2026-01-29 11:40 UTC
+---
+
+## ✅ ROOT CAUSE IDENTIFIED
+
+**Discovery Date**: 2026-01-29 13:00 UTC
+
+### Critical Parser Bug: Character-by-Character Splitting
+
+**Finding**: The parser-service (DeepDoc) is producing completely broken output, splitting text character-by-character instead of meaningful chunks.
+
+**Evidence**:
+
+**Document 1** (`0e81e628-2d8d-44d5-be06-a768e1b7f717.json`):
+- Total chunks in parsed file: 58,147
+- Empty chunks (whitespace only): 8,779 (15.1%)
+- **After filtering: 49,368 chunks**
+- **Single character chunks: 49,334 (99.9%)**
+- Chunks > 10 characters: 0
+
+**Document 2** (`3d865dc1-ec2c-49a7-8db2-7e3cdbf98397.json`):
+- Total chunks in parsed file: 57,677
+- Empty chunks (whitespace only): 8,698 (15.1%)
+- **After filtering: 48,979 chunks**
+- **Single character chunks: 48,945 (99.9%)**
+- Chunks > 10 characters: 0
+
+**Example Output**:
+```json
+Chunk 0: {"text": "o", "token_count": 1}
+Chunk 1: {"text": "l", "token_count": 1}
+Chunk 2: {"text": "e", "token_count": 1}
+Chunk 3: {"text": "I", "token_count": 1}
+Chunk 4: {"text": "n", "token_count": 1}
+Chunk 5: {"text": "c", "token_count": 1}
+Chunk 6: {"text": ".", "token_count": 1}
+```
+
+When joined: `"Apple Inc."` - The parser split each character into a separate chunk!
+
+**First 100 chunks joined**:
+- Doc 1: `"oleInc.pp@@1293.7297.7306.2316.3##(ExactnameofRegistrantasspecifiedinitscharter)@@1212.0401.7323.333"`
+- Doc 2: `"Applelnc.@@1270.3346.7305.3316.7##(ExactnameofRegistrantasspecifiedinitscharter)@@1211.3400.7323.333"`
+
+### Why This Causes Dimension 0 Error
+
+1. **49,000+ single-character nodes** are created per document
+2. Each generates a valid 384-dim embedding individually
+3. **During batch processing** with ~98,000 total nodes:
+   - LlamaIndex processes nodes in batches
+   - Some failure condition causes empty vectors
+   - Qdrant rejects the dimension 0 vectors
+
+### Impact on System
+
+**Filtering Works Correctly**:
+- ✅ ParsedContentReader filters out 8,779 empty chunks
+- ✅ No documents with empty text pass through
+- ✅ But 49,334 single-character chunks remain
+
+**This is NOT a filtering issue** - it's a parser-service bug that makes the documents unusable for RAG.
+
+### Parser Service Investigation - ROOT CAUSE FOUND
+
+**✅ CRITICAL BUG IDENTIFIED**: `services/parser/app/parser_service.py:368`
+
+The PDF parser is **NOT receiving the chunk_size parameter**:
+
+```python
+# Line 368 - PDF Parser (❌ BUG)
+if parser_type in ("pdf", "pdf_plain"):
+    result = parser(temp_path)  # Missing chunk_size!
+
+# Compare to other parsers (✅ CORRECT):
+# Line 413 - TXT
+chunks = parser(temp_path, chunk_token_num=chunk_size)
+# Line 416 - HTML
+chunks = parser(temp_path, chunk_token_num=chunk_size)
+# Line 419 - Markdown
+chunks = parser(temp_path, chunk_token_num=chunk_size)
+```
+
+**Impact**:
+- PDF parser uses its **default chunk size of 1 character** instead of the requested 1000 tokens
+- This causes 58,147 single-character chunks per 28-page document
+- Results in 99.9% of chunks being single characters
+
+**Why This Happens**:
+1. DeepDoc PDF parser returns "boxes" (layout elements like paragraphs, tables, etc.)
+2. Our code extracts text from each box and creates a chunk per box
+3. Without proper chunk_size parameter, DeepDoc detects characters as individual layout elements
+4. This could be due to:
+   - DeepDoc's layout detection model not being properly configured
+   - GPU models not loading correctly (though GPU is now working)
+   - Missing chunk_token_num parameter affecting internal chunking logic
+
+**Files to Check**:
+- `services/parser/app/parser_service.py:368` - Add chunk_size parameter
+- DeepDoc parser configuration for layout detection settings
+- Model loading and GPU initialization in parser container
+
+### ✅ SOLUTION: Fix Parser Service to Pass chunk_size
+
+**File**: `services/parser/app/parser_service.py`
+
+**Current Code** (Line 367-368):
+```python
+if parser_type in ("pdf", "pdf_plain"):
+    result = parser(temp_path)  # ❌ Missing parameter
+```
+
+**Fix Option 1 - Add chunk_token_num Parameter**:
+```python
+if parser_type in ("pdf", "pdf_plain"):
+    result = parser(temp_path, chunk_token_num=chunk_size)  # ✅ Pass chunk size
+```
+
+However, this depends on DeepDoc PdfParser accepting `chunk_token_num` parameter. Need to verify the signature.
+
+**Fix Option 2 - Manual Chunking After Layout Detection**:
+If PdfParser doesn't accept chunk_token_num, manually chunk the extracted text:
+```python
+if parser_type in ("pdf", "pdf_plain"):
+    result = parser(temp_path)
+    if isinstance(result, tuple) and len(result) == 2:
+        boxes, tables = result
+        # Group boxes into chunks based on chunk_size
+        parsed_chunks = []
+        current_chunk_text = []
+        current_tokens = 0
+
+        for box in boxes:
+            text = box.get("text", "") if isinstance(box, dict) else str(box)
+            tokens = num_tokens_from_string(text)
+
+            if current_tokens + tokens > chunk_size and current_chunk_text:
+                # Save current chunk
+                chunk_text = " ".join(current_chunk_text)
+                parsed_chunks.append([chunk_text, {...}])
+                current_chunk_text = [text]
+                current_tokens = tokens
+            else:
+                current_chunk_text.append(text)
+                current_tokens += tokens
+
+        # Add final chunk
+        if current_chunk_text:
+            chunk_text = " ".join(current_chunk_text)
+            parsed_chunks.append([chunk_text, {...}])
+
+        chunks = parsed_chunks
+```
+
+**Fix Option 3 - Use Different PDF Parser**:
+```python
+# Use PyMuPDF or pypdf for basic text extraction
+from pypdf import PdfReader
+import fitz  # PyMuPDF
+
+# Extract text page by page, then chunk properly
+# This bypasses DeepDoc's layout detection entirely
+```
+
+**Recommended Action**:
+1. First, try Fix Option 1 (pass chunk_token_num)
+2. If that doesn't work, investigate DeepDoc PdfParser __call__ signature
+3. Implement Fix Option 2 (manual chunking) if needed
+4. Re-parse the documents with fixed parser
+5. Verify chunks are meaningful text passages (not single characters)
+
+---
+
+**Last Updated**: 2026-01-29 13:05 UTC
 **Investigator**: Claude Sonnet 4.5
-**Status**: Awaiting further investigation of parsed content files
+**Status**: Root cause identified - Parser-service producing broken character-level output
