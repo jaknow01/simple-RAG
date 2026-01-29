@@ -44,7 +44,7 @@ services:
   parser:
     build:
       context: .
-      dockerfile: services/parser/Dockerfile
+      dockerfile: services/parser/Dockerfile.gpu
     container_name: rag-parser
     restart: unless-stopped
     ports:
@@ -54,10 +54,17 @@ services:
       - parser_models:/tmp/parser/models
       - ./deepdoc:/app/deepdoc:ro
     environment:
-      - DEVICE=${DEVICE:-cpu}
-      - PARALLEL_DEVICES=${PARALLEL_DEVICES:-0}
+      - DEVICE=${DEVICE:-cuda:0}
+      - PARALLEL_DEVICES=${PARALLEL_DEVICES:-1}
       - HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}
       - RAG_PROJECT_BASE=/app
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
