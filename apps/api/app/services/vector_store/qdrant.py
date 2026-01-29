@@ -175,9 +175,12 @@ class QdrantVectorStore(VectorStoreProvider):
         return mapping.get(metric.lower(), models.Distance.COSINE)
 
     @staticmethod
-    def _default_sparse_fn(text: str | list[str]) -> tuple[list[int] | list[list[int]], list[float] | list[list[float]]]:
+    def _default_sparse_fn(text: str | list[str]) -> tuple[list[list[int]], list[list[float]]]:
         """
         Default sparse vector function using simple term frequency.
+
+        IMPORTANT: LlamaIndex's QdrantVectorStore expects this function to ALWAYS
+        return batch format: (List[List[int]], List[List[float]]), even for single strings.
 
         For production, consider using a proper BM25 implementation.
 
@@ -185,9 +188,9 @@ class QdrantVectorStore(VectorStoreProvider):
             text: Either a string or list of strings to convert to sparse vector(s)
 
         Returns:
-            - If text is a string: (indices, values) where indices is list[int] and values is list[float]
-            - If text is a list: (batch_indices, batch_values) where batch_indices is list[list[int]]
-              and batch_values is list[list[float]]
+            ALWAYS returns batch format: (batch_indices, batch_values) where:
+            - batch_indices is list[list[int]]
+            - batch_values is list[list[float]]
         """
         from collections import Counter
         import re
@@ -201,6 +204,7 @@ class QdrantVectorStore(VectorStoreProvider):
             # Tokenize
             tokens = re.findall(r"\w+", single_text.lower())
             if not tokens:
+                logger.debug(f"No tokens found in text (length: {len(single_text)})")
                 return [], []
 
             # Count term frequencies
@@ -219,18 +223,27 @@ class QdrantVectorStore(VectorStoreProvider):
 
             return indices, values
 
-        # Handle batch input (list of strings)
-        if isinstance(text, list):
-            batch_indices = []
-            batch_values = []
-            for single_text in text:
-                indices, values = process_single_text(single_text)
-                batch_indices.append(indices)
-                batch_values.append(values)
-            return batch_indices, batch_values
+        # Convert single string to list for uniform processing
+        texts_to_process = text if isinstance(text, list) else [text]
 
-        # Handle single string input
-        return process_single_text(text)
+        logger.debug(f"Processing {len(texts_to_process)} text(s) for sparse vectors")
+
+        # Process all texts
+        batch_indices = []
+        batch_values = []
+        for i, single_text in enumerate(texts_to_process):
+            indices, values = process_single_text(single_text)
+            batch_indices.append(indices)
+            batch_values.append(values)
+            if i == 0:  # Log first item
+                logger.debug(
+                    f"First text: {len(indices)} unique terms, "
+                    f"text preview: {single_text[:80] if single_text else 'EMPTY'}"
+                )
+
+        logger.debug(f"Sparse vectors generated: {len(batch_indices)} vectors in batch")
+        # ALWAYS return batch format (List[List[int]], List[List[float]])
+        return batch_indices, batch_values
 
 
 def get_qdrant_provider(client: QdrantClient | None = None) -> QdrantVectorStore:
