@@ -139,7 +139,8 @@ def load_model(model_dir, nm, device_id: int | None = None):
 class TextRecognizer:
     def __init__(self, model_dir, device_id: int | None = None):
         self.rec_image_shape = [int(v) for v in "3, 48, 320".split(",")]
-        self.rec_batch_num = 16
+        # Make batch size configurable via environment variable for GPU memory optimization
+        self.rec_batch_num = int(os.environ.get("OCR_BATCH_SIZE", "16"))
         postprocess_params = {
             'name': 'CTCLabelDecode',
             "character_dict_path": os.path.join(model_dir, "ocr.res"),
