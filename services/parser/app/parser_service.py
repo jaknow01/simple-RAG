@@ -41,10 +41,25 @@ _parsers: dict[str, Any] = {}
 
 
 def _get_parser(parser_type: str) -> Any:
-    """Get or initialize a parser instance."""
+    """
+    Get or initialize a parser instance.
+
+    CRITICAL: PDF parsers maintain internal state during parsing (page_cum_height,
+    page_images, boxes, etc). Caching and reusing parser instances causes state
+    pollution between parse requests, leading to errors like:
+    - AttributeError: 'numpy.ndarray' object has no attribute 'append'
+    - AssertionError: assert len(self.page_cum_height) == len(self.page_images) + 1
+
+    Therefore, we create FRESH instances for stateful parsers (pdf, pdf_plain)
+    while caching simpler stateless parsers for performance.
+    """
     global _parsers
 
-    if parser_type in _parsers:
+    # Stateful parsers that MUST NOT be cached
+    stateful_parsers = {"pdf", "pdf_plain"}
+
+    # Check cache only for stateless parsers
+    if parser_type not in stateful_parsers and parser_type in _parsers:
         return _parsers[parser_type]
 
     # Add deepdoc to path
@@ -53,38 +68,62 @@ def _get_parser(parser_type: str) -> Any:
         sys.path.insert(0, str(deepdoc_path.parent))
 
     try:
+        parser_instance = None
+
         if parser_type == "pdf":
             from deepdoc.parser import PdfParser
-            _parsers[parser_type] = PdfParser()
+            parser_instance = PdfParser()
+            logger.info(f"Created fresh {parser_type} parser instance (stateful)")
         elif parser_type == "pdf_plain":
             from deepdoc.parser import PlainParser
-            _parsers[parser_type] = PlainParser()
+            parser_instance = PlainParser()
+            logger.info(f"Created fresh {parser_type} parser instance (stateful)")
         elif parser_type == "docx":
             from deepdoc.parser import DocxParser
-            _parsers[parser_type] = DocxParser()
+            if parser_type not in _parsers:
+                _parsers[parser_type] = DocxParser()
+                logger.info(f"Initialized {parser_type} parser (cached)")
+            parser_instance = _parsers[parser_type]
         elif parser_type == "txt":
             from deepdoc.parser import TxtParser
-            _parsers[parser_type] = TxtParser()
+            if parser_type not in _parsers:
+                _parsers[parser_type] = TxtParser()
+                logger.info(f"Initialized {parser_type} parser (cached)")
+            parser_instance = _parsers[parser_type]
         elif parser_type == "html":
             from deepdoc.parser import HtmlParser
-            _parsers[parser_type] = HtmlParser()
+            if parser_type not in _parsers:
+                _parsers[parser_type] = HtmlParser()
+                logger.info(f"Initialized {parser_type} parser (cached)")
+            parser_instance = _parsers[parser_type]
         elif parser_type == "markdown":
             from deepdoc.parser import MarkdownParser
-            _parsers[parser_type] = MarkdownParser()
+            if parser_type not in _parsers:
+                _parsers[parser_type] = MarkdownParser()
+                logger.info(f"Initialized {parser_type} parser (cached)")
+            parser_instance = _parsers[parser_type]
         elif parser_type == "json":
             from deepdoc.parser import JsonParser
-            _parsers[parser_type] = JsonParser()
+            if parser_type not in _parsers:
+                _parsers[parser_type] = JsonParser()
+                logger.info(f"Initialized {parser_type} parser (cached)")
+            parser_instance = _parsers[parser_type]
         elif parser_type == "excel":
             from deepdoc.parser import ExcelParser
-            _parsers[parser_type] = ExcelParser()
+            if parser_type not in _parsers:
+                _parsers[parser_type] = ExcelParser()
+                logger.info(f"Initialized {parser_type} parser (cached)")
+            parser_instance = _parsers[parser_type]
         elif parser_type == "ppt":
             from deepdoc.parser import PptParser
-            _parsers[parser_type] = PptParser()
+            if parser_type not in _parsers:
+                _parsers[parser_type] = PptParser()
+                logger.info(f"Initialized {parser_type} parser (cached)")
+            parser_instance = _parsers[parser_type]
         else:
             raise ValueError(f"Unknown parser type: {parser_type}")
 
-        logger.info(f"Initialized {parser_type} parser")
-        return _parsers[parser_type]
+        return parser_instance
 
     except ImportError as e:
         logger.error(f"Failed to import {parser_type} parser: {e}")
