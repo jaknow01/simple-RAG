@@ -397,9 +397,28 @@ class ParserService:
                     # Use RAGFlow's native merging function
                     merged_texts = naive_merge(sections_for_merge, chunk_token_num=chunk_size, delimiter="\n。；！？")
 
+                    # Post-process to fix character-per-line format from DeepDoc
+                    # DeepDoc sometimes outputs each character on a separate line
+                    cleaned_texts = []
+                    for text in merged_texts:
+                        if text:
+                            # Remove excessive newlines while preserving paragraph breaks
+                            # Replace single newlines with spaces (join characters/words)
+                            # Keep double+ newlines as paragraph breaks
+                            import re
+                            # First normalize: replace multiple newlines with placeholder
+                            text = re.sub(r'\n\n+', '<<<PARAGRAPH>>>', text)
+                            # Replace single newlines with space (joins characters)
+                            text = re.sub(r'\n', ' ', text)
+                            # Restore paragraph breaks
+                            text = text.replace('<<<PARAGRAPH>>>', '\n\n')
+                            # Clean up extra spaces
+                            text = re.sub(r' +', ' ', text)
+                            cleaned_texts.append(text.strip())
+
                     # Convert back to [text, metadata] format
-                    chunks = [[text, {"type": "text"}] for text in merged_texts if text]
-                    logger.info(f"After merging: {len(chunks)} chunks")
+                    chunks = [[text, {"type": "text"}] for text in cleaned_texts if text and text.strip()]
+                    logger.info(f"After merging and cleaning: {len(chunks)} chunks")
 
                     # Add tables as separate chunks
                     for table in tables:
