@@ -54,16 +54,13 @@ services:
       - parser_models:/tmp/parser/models
       - ./deepdoc:/app/deepdoc:ro
     environment:
-      - DEVICE=${DEVICE:-cuda:0}
+      - DEVICE=cpu
       - PARALLEL_DEVICES=${PARALLEL_DEVICES:-1}
       - HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}
       - RAG_PROJECT_BASE=/app
-      # GPU Memory Optimization (Solutions 1 + 2 from GPU_MEMORY_ISSUE_ANALYSIS.md)
-      - OCR_GPU_MEM_LIMIT_MB=1024
-      - OCR_ARENA_EXTEND_STRATEGY=kSameAsRequested
-      - OCR_INTRA_OP_NUM_THREADS=2
-      - OCR_INTER_OP_NUM_THREADS=2
-      - OCR_BATCH_SIZE=8
+      # CPU mode - no GPU memory issues, 100% data integrity
+      # Trade-off: 10-20x slower but no data loss
+      # GPU was losing data due to BFCArena fragmentation (unfixable)
     deploy:
       resources:
         reservations:
