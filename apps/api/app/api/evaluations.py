@@ -1,10 +1,13 @@
 """Evaluation API routes."""
 
+import json
 import logging
+import re
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
 
 from apps.api.app.api.deps import (
     ConfigRepoDep,
@@ -23,7 +26,11 @@ from apps.api.app.domain.config import (
     RAGConfig,
     RetrievalConfig,
 )
-from apps.api.app.domain.evaluation import EvaluationMetrics, EvaluationSet
+from apps.api.app.domain.evaluation import (
+    EvaluationMetrics,
+    EvaluationQuestion,
+    EvaluationSet,
+)
 from apps.api.app.domain.index import IndexStatus
 from apps.api.app.domain.job import JobStatus, JobType
 from apps.api.app.jobs import handle_evaluation_run
@@ -44,6 +51,99 @@ from apps.api.app.schemas import (
 
 router = APIRouter(prefix="/evaluations", tags=["evaluations"])
 logger = logging.getLogger(__name__)
+
+
+# ============== Helper Functions ==============
+
+
+def _extract_sources_from_text(text: str) -> list[str]:
+    """Extract source document names from reference answer text."""
+    if not text:
+        return []
+
+    # Look for "SOURCE(S): ..." or "SOURCES: ..." pattern
+    sources = []
+
+    # Pattern 1: SOURCE(S): file1.pdf, file2.pdf
+    match = re.search(r'SOURCE\(S\):\s*(.+?)(?:\n|$)', text, re.IGNORECASE)
+    if match:
+        sources_text = match.group(1)
+        # Split by comma and clean up
+        sources = [s.strip().strip('"\'') for s in sources_text.split(',')]
+    else:
+        # Pattern 2: Look for (SOURCE: file.pdf) inline
+        inline_matches = re.findall(r'\(SOURCE:\s*([^)]+)\)', text, re.IGNORECASE)
+        if inline_matches:
+            sources = [s.strip().strip('"\'') for s in inline_matches]
+
+    # Remove duplicates while preserving order
+    seen = set()
+    unique_sources = []
+    for source in sources:
+        if source and source not in seen:
+            seen.add(source)
+            unique_sources.append(source)
+
+    return unique_sources
+
+
+def _convert_rag_dataset_format(data: dict[str, Any]) -> list[EvaluationQuestion]:
+    """
+    Convert rag_dataset.json format to EvaluationQuestion objects.
+
+    Input format:
+    {
+        "examples": [
+            {
+                "query": "...",
+                "query_by": {...},
+                "reference_contexts": null,
+                "reference_answer": "...",
+                "reference_answer_by": {...}
+            }
+        ]
+    }
+
+    Output: list[EvaluationQuestion]
+    """
+    if "examples" not in data:
+        raise ValueError("Invalid format: missing 'examples' field")
+
+    questions = []
+    for example in data["examples"]:
+        query = example.get("query")
+        if not query:
+            logger.warning("Skipping example with no query")
+            continue
+
+        reference_answer = example.get("reference_answer")
+
+        # Extract sources from reference_contexts or reference_answer
+        expected_sources = []
+
+        # First try reference_contexts
+        if example.get("reference_contexts"):
+            contexts = example["reference_contexts"]
+            if isinstance(contexts, list):
+                expected_sources = contexts
+            elif isinstance(contexts, str):
+                expected_sources = [contexts]
+
+        # If no reference_contexts, extract from reference_answer
+        if not expected_sources and reference_answer:
+            expected_sources = _extract_sources_from_text(reference_answer)
+
+        # Create EvaluationQuestion
+        questions.append(
+            EvaluationQuestion(
+                question=query,
+                expected_sources=expected_sources,
+                expected_answer=reference_answer,
+            )
+        )
+
+    logger.info(f"Converted {len(questions)} questions from rag_dataset format")
+    return questions
 
 
 # ============== Evaluation Sets ==============
@@ -256,6 +356,115 @@ async def delete_evaluation_set(
     return APIResponse(
         success=True,
         message=f"Evaluation set {eval_set_id} deleted",
+    )
+
+
+@router.post(
+    "/sets/upload-json",
+    response_model=EvaluationSetResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload evaluation set from JSON",
+    description="Upload a JSON file containing evaluation questions. "
+    "Supports both standard format and rag_dataset.json format.",
+)
+async def upload_evaluation_json(
+    file: UploadFile = File(...),
+    name: str = Query(..., description="Name for the evaluation set"),
+    description: str | None = Query(None, description="Description"),
+    dataset_id: UUID = Query(..., description="Associated dataset ID"),
+    metadata: str | None = Query(None, description="JSON string of metadata to attach"),
+    eval_set_repo: EvalSetRepoDep = None,
+    dataset_repo: DatasetRepoDep = None,
+    db: DbSession = None,
+) -> EvaluationSetResponse:
+    """Upload an evaluation set from JSON file."""
+    # Verify dataset exists
+    dataset = await dataset_repo.get_by_id(dataset_id)
+    if not dataset:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Dataset {dataset_id} not found",
+        )
+
+    # Read and parse JSON file
+    try:
+        content = await file.read()
+        data = json.loads(content)
+    except json.JSONDecodeError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid JSON file: {e}",
+        )
+
+    # Detect format and convert
+    questions: list[EvaluationQuestion] = []
+
+    if "examples" in data:
+        # rag_dataset.json format
+        logger.info("Detected rag_dataset.json format")
+        try:
+            questions = _convert_rag_dataset_format(data)
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Failed to convert rag_dataset format: {e}",
+            )
+    elif "questions" in data:
+        # Standard format
+        logger.info("Detected standard format")
+        try:
+            questions = [
+                EvaluationQuestion.model_validate(q) for q in data["questions"]
+            ]
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid question format: {e}",
+            )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unknown JSON format. Expected 'examples' (rag_dataset) or 'questions' field.",
+        )
+
+    # Extract metadata from file if present
+    file_metadata = data.get("metadata", {})
+    
+    # Merge with metadata from query parameter (query param takes precedence)
+    combined_metadata = {**file_metadata}
+    if metadata:
+        try:
+            query_metadata = json.loads(metadata)
+            combined_metadata.update(query_metadata)
+        except json.JSONDecodeError:
+            logger.warning(f"Failed to parse metadata query parameter: {metadata}")
+
+    # Create evaluation set
+    questions_data = [q.model_dump() for q in questions]
+
+    eval_set = await eval_set_repo.create(
+        name=name,
+        description=description,
+        dataset_id=dataset_id,
+        questions=questions_data,
+        metadata_=combined_metadata,
+    )
+    await db.commit()
+
+    logger.info(
+        f"Created evaluation set '{name}' from uploaded JSON with {len(questions)} questions"
+    )
+
+    return EvaluationSetResponse(
+        id=UUID(eval_set.id),
+        name=eval_set.name,
+        description=eval_set.description,
+        dataset_id=UUID(eval_set.dataset_id),
+        questions=questions,
+        question_count=len(questions),
+        metadata=eval_set.metadata_ or {},
+        created_at=eval_set.created_at,
+        updated_at=eval_set.updated_at,
     )
 
 

@@ -33,6 +33,49 @@ export const evaluationsApi = {
 
   deleteSet: (id: string) => apiDelete<APIResponse>(`/evaluations/sets/${id}`),
 
+  uploadJson: async (
+    file: File,
+    name: string,
+    datasetId: string,
+    description?: string,
+    metadata?: Record<string, any>
+  ) => {
+    const formData = new FormData()
+    formData.append("file", file)
+
+    const params = new URLSearchParams({
+      name,
+      dataset_id: datasetId,
+    })
+    if (description) {
+      params.append("description", description)
+    }
+    if (metadata) {
+      params.append("metadata", JSON.stringify(metadata))
+    }
+
+    const response = await fetch(
+      `/api/v1/evaluations/sets/upload-json?${params.toString()}`,
+      {
+        method: "POST",
+        body: formData,
+      }
+    )
+
+    if (!response.ok) {
+      let detail: string | undefined
+      try {
+        const error = await response.json()
+        detail = error.detail || error.error || error.message
+      } catch {
+        detail = response.statusText
+      }
+      throw new Error(detail || "Upload failed")
+    }
+
+    return response.json() as Promise<EvaluationSet>
+  },
+
   // Evaluation Runs
   run: (data: EvaluationRunRequest) =>
     apiPost<EvaluationRunStartResponse>("/evaluations/run", data),

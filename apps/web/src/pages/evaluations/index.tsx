@@ -71,9 +71,10 @@ export default function EvaluationsPage() {
   const [description, setDescription] = useState("")
   const [indexId, setIndexId] = useState("")
   const [questions, setQuestions] = useState("")
-  const [uploadMode, setUploadMode] = useState<'manual' | 'json-questions' | 'json-qa'>('manual')
+  const [uploadMode, setUploadMode] = useState<'manual' | 'json-questions' | 'json-qa' | 'rag-dataset'>('manual')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [parsedQAData, setParsedQAData] = useState<{ questions: EvaluationQuestion[] } | null>(null)
+  const [ragDatasetFile, setRagDatasetFile] = useState<File | null>(null)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { toast } = useToast()
@@ -154,6 +155,7 @@ export default function EvaluationsPage() {
     setUploadMode('manual')
     setSelectedFile(null)
     setParsedQAData(null)
+    setRagDatasetFile(null)
   }
 
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -206,6 +208,25 @@ export default function EvaluationsPage() {
           title: "File loaded",
           description: `Loaded ${data.questions.length} questions with expected answers`,
         })
+      } else if (uploadMode === 'rag-dataset') {
+        // Validate rag_dataset format: {examples: [{query, reference_answer, ...}]}
+        if (!data.examples || !Array.isArray(data.examples)) {
+          throw new Error('Invalid format. Expected {"examples": [{"query": "...", "reference_answer": "..."}]}')
+        }
+
+        for (const example of data.examples) {
+          if (!example.query || typeof example.query !== 'string') {
+            throw new Error('Each example must have a "query" field')
+          }
+        }
+
+        // Store the file for backend processing
+        setRagDatasetFile(file)
+        setQuestions(data.examples.map((ex: any) => ex.query).join('\n'))
+        toast({
+          title: "File loaded",
+          description: `Loaded ${data.examples.length} questions from rag_dataset format`,
+        })
       }
     } catch (error) {
       toast({
@@ -217,7 +238,7 @@ export default function EvaluationsPage() {
     }
   }
 
-  const handleCreate = () => {
+  const handleCreate = async () => {
     if (!name.trim() || !indexId || !questions.trim()) return
 
     // Find the selected index to get its dataset_id
@@ -231,6 +252,40 @@ export default function EvaluationsPage() {
       return
     }
 
+    // Handle rag-dataset format with file upload
+    if (uploadMode === 'rag-dataset' && ragDatasetFile) {
+      try {
+        const result = await evaluationsApi.uploadJson(
+          ragDatasetFile,
+          name.trim(),
+          selectedIndex.dataset_id,
+          description.trim() || undefined,
+          {
+            created_with_index_id: indexId,
+            created_with_index_name: selectedIndex.name,
+          }
+        )
+
+        queryClient.invalidateQueries({ queryKey: ["evaluations"] })
+        setOpen(false)
+        resetForm()
+        toast({
+          title: "Evaluation set created",
+          description: "Your new evaluation set has been created from rag_dataset format.",
+        })
+        navigate(`/evaluations/${result.id}`)
+        return
+      } catch (error) {
+        toast({
+          title: "Error",
+          description: error instanceof Error ? error.message : "Upload failed",
+          variant: "destructive",
+        })
+        return
+      }
+    }
+
+    // Handle other formats
     let questionList: EvaluationQuestion[]
 
     if (uploadMode === 'manual' || uploadMode === 'json-questions') {
@@ -342,10 +397,11 @@ export default function EvaluationsPage() {
               <div className="space-y-2">
                 <Label>Questions Input Method</Label>
                 <Tabs value={uploadMode} onValueChange={(v) => setUploadMode(v as typeof uploadMode)}>
-                  <TabsList className="grid w-full grid-cols-3">
+                  <TabsList className="grid w-full grid-cols-4">
                     <TabsTrigger value="manual">Manual Entry</TabsTrigger>
                     <TabsTrigger value="json-questions">Upload Questions</TabsTrigger>
                     <TabsTrigger value="json-qa">Upload Q&A</TabsTrigger>
+                    <TabsTrigger value="rag-dataset">RAG Dataset</TabsTrigger>
                   </TabsList>
 
                   <TabsContent value="manual" className="space-y-2">
@@ -386,6 +442,28 @@ export default function EvaluationsPage() {
                       <div className="mt-2 p-2 bg-muted rounded text-xs">
                         <p className="font-medium">File: {selectedFile.name}</p>
                         <p className="text-muted-foreground">Questions with answers: {parsedQAData.questions.length}</p>
+                      </div>
+                    )}
+                  </TabsContent>
+
+                  <TabsContent value="rag-dataset" className="space-y-2">
+                    <Input type="file" accept=".json" onChange={handleFileSelect} />
+                    <p className="text-xs text-muted-foreground">
+                      Upload RAG evaluation dataset in the format used by research papers and benchmarks.
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Format: <code className="bg-muted px-1 rounded">{"{"}"examples": [{"{"}query": "...", "reference_answer": "...", "reference_contexts": [...]{"}"}, ...]{"}"}</code>
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Source documents are automatically extracted from reference answers.
+                    </p>
+                    {ragDatasetFile && (
+                      <div className="mt-2 p-2 bg-muted rounded text-xs">
+                        <p className="font-medium">File: {ragDatasetFile.name}</p>
+                        <p className="text-muted-foreground">Questions loaded: {questions.split('\n').filter(q => q.trim()).length}</p>
+                        <p className="text-xs text-amber-600 mt-1">
+                          Note: File will be processed on the server with automatic source extraction
+                        </p>
                       </div>
                     )}
                   </TabsContent>
