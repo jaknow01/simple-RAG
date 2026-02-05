@@ -30,6 +30,12 @@ class EvaluationMetrics(DomainModel):
     # Number of queries evaluated
     total_queries: int = Field(default=0, ge=0)
 
+    # Answer quality metrics (for questions with expected_answer)
+    avg_answer_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
+    min_answer_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
+    max_answer_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
+    questions_with_answers: int = Field(default=0, ge=0)
+
 
 class EvaluationQuestion(DomainModel):
     """A single evaluation question with expected answers."""

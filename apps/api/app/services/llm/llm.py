@@ -36,6 +36,8 @@ class LLMProvider:
 
         if provider == "openai":
             return LLMProvider._create_openai(config)
+        elif provider == "google":
+            return LLMProvider._create_google(config)
         elif provider == "anthropic":
             return LLMProvider._create_anthropic(config)
         elif provider == "local":
@@ -59,6 +61,36 @@ class LLMProvider:
 
         logger.info(f"Creating OpenAI LLM: {config.model_name}")
         return OpenAI(**kwargs)
+
+    @staticmethod
+    def _create_google(config: LLMConfig) -> LLM:
+        """Create Google (Gemini) LLM."""
+        try:
+            from llama_index.llms.gemini import Gemini
+        except ImportError:
+            raise ImportError(
+                "llama-index-llms-gemini is required for Google models. "
+                "Install with: pip install llama-index-llms-gemini"
+            )
+
+        settings = get_settings()
+
+        if not settings.google_api_key:
+            raise ValueError(
+                "Google API key not configured. Set GOOGLE_API_KEY environment variable."
+            )
+
+        kwargs: dict[str, Any] = {
+            "model": config.model_name,
+            "temperature": config.temperature,
+            "api_key": settings.google_api_key,
+        }
+
+        # Note: Gemini doesn't use max_tokens in the same way, it uses max_output_tokens
+        # LlamaIndex should handle this mapping
+
+        logger.info(f"Creating Google Gemini LLM: {config.model_name}")
+        return Gemini(**kwargs)
 
     @staticmethod
     def _create_anthropic(config: LLMConfig) -> LLM:

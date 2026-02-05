@@ -74,13 +74,18 @@ async def create_evaluation_set(
     # Create evaluation set
     questions_data = [q.model_dump() for q in request.questions]
 
+    logger.info(f"Creating evaluation set with metadata: {request.metadata}")
+
     eval_set = await eval_set_repo.create(
         name=request.name,
         description=request.description,
         dataset_id=request.dataset_id,
         questions=questions_data,
+        metadata_=request.metadata if request.metadata else {},
     )
     await db.commit()
+
+    logger.info(f"Created evaluation set, stored metadata: {eval_set.metadata_}")
 
     return EvaluationSetResponse(
         id=UUID(eval_set.id),
@@ -124,6 +129,7 @@ async def list_evaluation_sets(
             description=s.description,
             dataset_id=UUID(s.dataset_id),
             question_count=len(s.questions) if s.questions else 0,
+            metadata=s.metadata_ or {},
             created_at=s.created_at,
         )
         for s in eval_sets
@@ -369,6 +375,7 @@ async def run_evaluation(
             await eval_run_repo.update(
                 UUID(eval_run.id),
                 metrics=result.get("metrics", {}),
+                detailed_results=result.get("question_results", []),
             )
             await db.commit()
 

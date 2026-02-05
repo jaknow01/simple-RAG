@@ -335,6 +335,10 @@ export interface EvaluationMetrics {
   mrr: number
   avg_latency_ms: number
   total_queries: number
+  avg_answer_similarity?: number
+  min_answer_similarity?: number
+  max_answer_similarity?: number
+  questions_with_answers: number
 }
 
 export interface EvaluationSet {
@@ -355,6 +359,7 @@ export interface EvaluationSetSummary {
   description?: string
   dataset_id: string
   question_count: number
+  metadata?: Record<string, any>
   created_at: string
 }
 
@@ -363,6 +368,7 @@ export interface EvaluationSetCreateRequest {
   description?: string
   dataset_id: string
   questions?: EvaluationQuestion[]
+  metadata?: Record<string, any>
 }
 
 export interface EvaluationSetUpdateRequest {

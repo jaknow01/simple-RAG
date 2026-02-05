@@ -17,6 +17,7 @@ class EvaluationSetCreateRequest(BaseSchema):
     description: str | None = None
     dataset_id: UUID
     questions: list[EvaluationQuestion] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class EvaluationSetUpdateRequest(BaseSchema):
@@ -46,6 +47,7 @@ class EvaluationSetSummaryResponse(BaseSchema):
     description: str | None = None
     dataset_id: UUID
     question_count: int = 0
+    metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
 
 

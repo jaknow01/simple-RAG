@@ -2,7 +2,7 @@ import { useState } from "react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "react-router-dom"
 import { evaluationsApi, indexesApi } from "@/lib/api"
-import type { EvaluationSetCreateRequest, EvaluationStatus } from "@/lib/api"
+import type { EvaluationSetCreateRequest, EvaluationStatus, EvaluationQuestion } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -45,6 +45,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import {
@@ -70,13 +71,16 @@ export default function EvaluationsPage() {
   const [description, setDescription] = useState("")
   const [indexId, setIndexId] = useState("")
   const [questions, setQuestions] = useState("")
+  const [uploadMode, setUploadMode] = useState<'manual' | 'json-questions' | 'json-qa'>('manual')
+  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [parsedQAData, setParsedQAData] = useState<{ questions: EvaluationQuestion[] } | null>(null)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { toast } = useToast()
 
   const { data, isLoading } = useQuery({
     queryKey: ["evaluations"],
-    queryFn: () => evaluationsApi.list(0, 100),
+    queryFn: () => evaluationsApi.listSets(0, 100),
   })
 
   const { data: indexes } = useQuery({
@@ -87,7 +91,7 @@ export default function EvaluationsPage() {
   const readyIndexes = indexes?.items.filter((i) => i.status === "ready") || []
 
   const createMutation = useMutation({
-    mutationFn: (data: EvaluationSetCreateRequest) => evaluationsApi.create(data),
+    mutationFn: (data: EvaluationSetCreateRequest) => evaluationsApi.createSet(data),
     onSuccess: (evalSet) => {
       queryClient.invalidateQueries({ queryKey: ["evaluations"] })
       setOpen(false)
@@ -108,7 +112,7 @@ export default function EvaluationsPage() {
   })
 
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => evaluationsApi.delete(id),
+    mutationFn: (id: string) => evaluationsApi.deleteSet(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["evaluations"] })
       toast({ title: "Evaluation set deleted" })
@@ -123,7 +127,12 @@ export default function EvaluationsPage() {
   })
 
   const runMutation = useMutation({
-    mutationFn: (id: string) => evaluationsApi.run(id),
+    mutationFn: ({ evalSetId, indexId }: { evalSetId: string; indexId: string }) =>
+      evaluationsApi.run({
+        evaluation_set_id: evalSetId,
+        index_id: indexId,
+        async_processing: true,
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["evaluations"] })
       toast({ title: "Evaluation started" })
@@ -142,21 +151,114 @@ export default function EvaluationsPage() {
     setDescription("")
     setIndexId("")
     setQuestions("")
+    setUploadMode('manual')
+    setSelectedFile(null)
+    setParsedQAData(null)
+  }
+
+  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+
+    if (file.type !== 'application/json') {
+      toast({
+        title: "Invalid file",
+        description: "Please upload a JSON file",
+        variant: "destructive",
+      })
+      return
+    }
+
+    setSelectedFile(file)
+
+    try {
+      const text = await file.text()
+      const data = JSON.parse(text)
+
+      if (uploadMode === 'json-questions') {
+        // Validate format: {questions: string[]}
+        if (!data.questions || !Array.isArray(data.questions)) {
+          throw new Error('Invalid format. Expected {"questions": ["q1", "q2", ...]}')
+        }
+
+        // Preview questions
+        setQuestions(data.questions.join('\n'))
+        toast({
+          title: "File loaded",
+          description: `Loaded ${data.questions.length} questions`,
+        })
+      } else if (uploadMode === 'json-qa') {
+        // Validate format: {questions: [{question, expected_answer, expected_sources?}]}
+        if (!data.questions || !Array.isArray(data.questions)) {
+          throw new Error('Invalid format. Expected {"questions": [{"question": "...", "expected_answer": "...", "expected_sources": [...]}]}')
+        }
+
+        for (const q of data.questions) {
+          if (!q.question || typeof q.question !== 'string') {
+            throw new Error('Each question must have a "question" field')
+          }
+        }
+
+        // Store full Q&A data and preview questions
+        setParsedQAData(data)
+        setQuestions(data.questions.map((q: EvaluationQuestion) => q.question).join('\n'))
+        toast({
+          title: "File loaded",
+          description: `Loaded ${data.questions.length} questions with expected answers`,
+        })
+      }
+    } catch (error) {
+      toast({
+        title: "Error parsing file",
+        description: error instanceof Error ? error.message : "Invalid JSON format",
+        variant: "destructive",
+      })
+      setSelectedFile(null)
+    }
   }
 
   const handleCreate = () => {
     if (!name.trim() || !indexId || !questions.trim()) return
 
-    // Parse questions (one per line)
-    const questionList = questions
-      .split("\n")
-      .map((q) => q.trim())
-      .filter((q) => q.length > 0)
-      .map((question) => ({
-        question,
-        expected_answer: undefined,
-        expected_chunks: undefined,
+    // Find the selected index to get its dataset_id
+    const selectedIndex = readyIndexes.find(idx => idx.id === indexId)
+    if (!selectedIndex) {
+      toast({
+        title: "Error",
+        description: "Selected index not found",
+        variant: "destructive",
+      })
+      return
+    }
+
+    let questionList: EvaluationQuestion[]
+
+    if (uploadMode === 'manual' || uploadMode === 'json-questions') {
+      // Questions only (no expected answers)
+      questionList = questions
+        .split("\n")
+        .map((q) => q.trim())
+        .filter((q) => q.length > 0)
+        .map((question) => ({
+          question,
+          expected_sources: [],
+          expected_answer: undefined,
+        }))
+    } else if (uploadMode === 'json-qa' && parsedQAData) {
+      // Questions with expected answers from parsed file
+      questionList = parsedQAData.questions.map(q => ({
+        question: q.question,
+        expected_sources: q.expected_sources || [],
+        expected_answer: q.expected_answer,
       }))
+    } else {
+      toast({
+        title: "Error",
+        description: "Please upload a valid JSON file",
+        variant: "destructive",
+      })
+      return
+    }
 
     if (questionList.length === 0) {
       toast({
@@ -170,8 +272,12 @@ export default function EvaluationsPage() {
     createMutation.mutate({
       name: name.trim(),
       description: description.trim() || undefined,
-      index_id: indexId,
+      dataset_id: selectedIndex.dataset_id,
       questions: questionList,
+      metadata: {
+        created_with_index_id: indexId,
+        created_with_index_name: selectedIndex.name,
+      },
     })
   }
 
@@ -191,7 +297,7 @@ export default function EvaluationsPage() {
               New Evaluation
             </Button>
           </DialogTrigger>
-          <DialogContent className="max-w-lg">
+          <DialogContent className="max-w-2xl">
             <DialogHeader>
               <DialogTitle>Create Evaluation Set</DialogTitle>
               <DialogDescription>
@@ -232,18 +338,58 @@ export default function EvaluationsPage() {
                   </SelectContent>
                 </Select>
               </div>
+
               <div className="space-y-2">
-                <Label htmlFor="questions">Questions (one per line)</Label>
-                <Textarea
-                  id="questions"
-                  placeholder="What is the main topic of the document?&#10;How does the system handle errors?&#10;What are the key features?"
-                  value={questions}
-                  onChange={(e) => setQuestions(e.target.value)}
-                  rows={6}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Enter each question on a new line
-                </p>
+                <Label>Questions Input Method</Label>
+                <Tabs value={uploadMode} onValueChange={(v) => setUploadMode(v as typeof uploadMode)}>
+                  <TabsList className="grid w-full grid-cols-3">
+                    <TabsTrigger value="manual">Manual Entry</TabsTrigger>
+                    <TabsTrigger value="json-questions">Upload Questions</TabsTrigger>
+                    <TabsTrigger value="json-qa">Upload Q&A</TabsTrigger>
+                  </TabsList>
+
+                  <TabsContent value="manual" className="space-y-2">
+                    <Textarea
+                      id="questions"
+                      placeholder="What is the main topic of the document?&#10;How does the system handle errors?&#10;What are the key features?"
+                      value={questions}
+                      onChange={(e) => setQuestions(e.target.value)}
+                      rows={6}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Enter each question on a new line. No expected answers needed for retrieval-only testing.
+                    </p>
+                  </TabsContent>
+
+                  <TabsContent value="json-questions" className="space-y-2">
+                    <Input type="file" accept=".json" onChange={handleFileSelect} />
+                    <p className="text-xs text-muted-foreground">
+                      Upload JSON file with format: <code className="bg-muted px-1 rounded">{"{"}"questions": ["question 1", "question 2", ...]{"}"}</code>
+                    </p>
+                    {selectedFile && (
+                      <div className="mt-2 p-2 bg-muted rounded text-xs">
+                        <p className="font-medium">File: {selectedFile.name}</p>
+                        <p className="text-muted-foreground">Questions loaded: {questions.split('\n').filter(q => q.trim()).length}</p>
+                      </div>
+                    )}
+                  </TabsContent>
+
+                  <TabsContent value="json-qa" className="space-y-2">
+                    <Input type="file" accept=".json" onChange={handleFileSelect} />
+                    <p className="text-xs text-muted-foreground">
+                      Upload JSON with questions and expected answers for answer quality evaluation.
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Format: <code className="bg-muted px-1 rounded">{"{"}"questions": [{"{"}question": "...", "expected_answer": "...", "expected_sources": [...]{"}"}, ...]{"}"}</code>
+                    </p>
+                    {selectedFile && parsedQAData && (
+                      <div className="mt-2 p-2 bg-muted rounded text-xs">
+                        <p className="font-medium">File: {selectedFile.name}</p>
+                        <p className="text-muted-foreground">Questions with answers: {parsedQAData.questions.length}</p>
+                      </div>
+                    )}
+                  </TabsContent>
+                </Tabs>
               </div>
             </div>
             <DialogFooter>
@@ -303,10 +449,8 @@ export default function EvaluationsPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
-                  <TableHead>Index</TableHead>
+                  <TableHead>Target Index</TableHead>
                   <TableHead>Questions</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Avg Score</TableHead>
                   <TableHead>Created</TableHead>
                   <TableHead className="w-[100px]">Actions</TableHead>
                 </TableRow>
@@ -328,18 +472,10 @@ export default function EvaluationsPage() {
                         </p>
                       )}
                     </TableCell>
-                    <TableCell>{evalSet.index_name}</TableCell>
+                    <TableCell>
+                      {evalSet.metadata?.created_with_index_name || "-"}
+                    </TableCell>
                     <TableCell>{evalSet.question_count}</TableCell>
-                    <TableCell>
-                      <Badge variant={statusColors[evalSet.status]}>
-                        {evalSet.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      {evalSet.average_score !== null
-                        ? `${(evalSet.average_score * 100).toFixed(1)}%`
-                        : "-"}
-                    </TableCell>
                     <TableCell>{formatDate(evalSet.created_at)}</TableCell>
                     <TableCell>
                       <DropdownMenu>
@@ -355,9 +491,14 @@ export default function EvaluationsPage() {
                               View
                             </Link>
                           </DropdownMenuItem>
-                          {evalSet.status === "pending" && (
+                          {evalSet.metadata?.created_with_index_id && (
                             <DropdownMenuItem
-                              onClick={() => runMutation.mutate(evalSet.id)}
+                              onClick={() =>
+                                runMutation.mutate({
+                                  evalSetId: evalSet.id,
+                                  indexId: evalSet.metadata.created_with_index_id,
+                                })
+                              }
                             >
                               <Play className="mr-2 h-4 w-4" />
                               Run

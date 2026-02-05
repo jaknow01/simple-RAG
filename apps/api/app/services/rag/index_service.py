@@ -79,7 +79,22 @@ class IndexService:
         # 1. Set up embedding model
         report(5, "Initializing embedding model")
         embed_model = get_embedding_model(config.embedding)
-        vector_dimension = config.embedding.dimensions or 1536
+
+        # Get dimension from the model itself if not specified
+        if config.embedding.dimensions:
+            vector_dimension = config.embedding.dimensions
+        else:
+            # Try to get dimension from the embedding model
+            # Most LlamaIndex embedding models expose this
+            if hasattr(embed_model, 'embed_dim'):
+                vector_dimension = embed_model.embed_dim
+            elif hasattr(embed_model, 'dimension'):
+                vector_dimension = embed_model.dimension
+            else:
+                # Fallback: get dimension by embedding a test string
+                logger.warning("Embedding model doesn't expose dimension, testing with sample text")
+                test_embedding = embed_model.get_text_embedding("test")
+                vector_dimension = len(test_embedding)
 
         # 2. Create vector store collection
         report(10, "Creating vector store collection")
@@ -133,6 +148,12 @@ class IndexService:
 
         report(75, f"Generated {len(all_nodes)} chunks")
 
+        # DEBUG: Log first few nodes to verify text content
+        if all_nodes:
+            logger.info(f"DEBUG: First node text length: {len(all_nodes[0].text) if hasattr(all_nodes[0], 'text') else 'NO TEXT ATTR'}")
+            if hasattr(all_nodes[0], 'text'):
+                logger.info(f"DEBUG: First node text preview: {all_nodes[0].text[:200]}")
+
         # Final validation: ensure all nodes have non-empty text
         invalid_nodes = [
             i for i, node in enumerate(all_nodes)
@@ -142,6 +163,11 @@ class IndexService:
             logger.error(
                 f"Found {len(invalid_nodes)} invalid nodes at indices: {invalid_nodes[:10]}"
             )
+            # DEBUG: Show what these invalid nodes contain
+            for idx in invalid_nodes[:3]:
+                node = all_nodes[idx]
+                logger.error(f"DEBUG: Invalid node {idx}: has_text={hasattr(node, 'text')}, "
+                           f"text={repr(node.text[:50]) if hasattr(node, 'text') else 'N/A'}")
             raise ValueError(
                 f"Cannot build index: {len(invalid_nodes)} nodes have empty text. "
                 "This would result in invalid embeddings."
@@ -149,12 +175,35 @@ class IndexService:
 
         # 6. Build index
         report(80, "Building vector index")
+
+        # DEBUG: Check nodes BEFORE passing to VectorStoreIndex
+        logger.info(f"DEBUG: BEFORE VectorStoreIndex - checking {len(all_nodes)} nodes...")
+        sample_node = all_nodes[0] if all_nodes else None
+        if sample_node:
+            has_embedding_before = hasattr(sample_node, 'embedding') and sample_node.embedding is not None
+            embedding_dim_before = len(sample_node.embedding) if has_embedding_before else 0
+            logger.info(f"DEBUG: BEFORE - First node has_embedding={has_embedding_before}, embedding_dim={embedding_dim_before}")
+            if has_embedding_before and embedding_dim_before > 0:
+                logger.info(f"DEBUG: BEFORE - First 5 values: {sample_node.embedding[:5]}")
+            else:
+                logger.warning(f"DEBUG: BEFORE - Node has NO embedding! node type: {type(sample_node)}")
+
         index = VectorStoreIndex(
             nodes=all_nodes,
             storage_context=storage_context,
             embed_model=embed_model,
             show_progress=True,
         )
+
+        # DEBUG: Check if embeddings were attached to nodes AFTER VectorStoreIndex
+        logger.info(f"DEBUG: AFTER VectorStoreIndex creation, checking nodes...")
+        sample_node = all_nodes[0] if all_nodes else None
+        if sample_node:
+            has_embedding = hasattr(sample_node, 'embedding') and sample_node.embedding is not None
+            embedding_dim = len(sample_node.embedding) if has_embedding else 0
+            logger.info(f"DEBUG: AFTER - First node has_embedding={has_embedding}, embedding_dim={embedding_dim}")
+            if has_embedding and embedding_dim > 0:
+                logger.info(f"DEBUG: AFTER - First 5 values of embedding: {sample_node.embedding[:5]}")
 
         report(95, "Finalizing index")
 
@@ -207,7 +256,12 @@ class IndexService:
         else:
             # Get appropriate reader and parse document
             logger.info(f"Parsing document {doc_id} (no cached content)")
-            reader = get_reader_for_document(
+
+            # Ensure factory is initialized before getting reader
+            from apps.api.app.services.readers.factory import DocumentReaderFactory
+            await DocumentReaderFactory._ensure_initialized()
+
+            reader = await get_reader_for_document(
                 doc_type,
                 chunk_size=config.chunking.chunk_size,
                 chunk_overlap=config.chunking.chunk_overlap,
@@ -292,11 +346,23 @@ class IndexService:
         # Get embedding model
         embed_model = get_embedding_model(config.embedding)
 
+        # Get dimension from the model itself if not specified
+        if config.embedding.dimensions:
+            vector_dimension = config.embedding.dimensions
+        else:
+            if hasattr(embed_model, 'embed_dim'):
+                vector_dimension = embed_model.embed_dim
+            elif hasattr(embed_model, 'dimension'):
+                vector_dimension = embed_model.dimension
+            else:
+                test_embedding = embed_model.get_text_embedding("test")
+                vector_dimension = len(test_embedding)
+
         # Get vector store
         mode_value = config.retrieval.mode if isinstance(config.retrieval.mode, str) else config.retrieval.mode.value
         vs_config = create_vector_store_config(
             collection_name=collection_name,
-            vector_size=config.embedding.dimensions or 1536,
+            vector_size=vector_dimension,
             enable_hybrid=(mode_value == "hybrid"),
         )
         vector_store = VectorStoreFactory.get_vector_store(vs_config)

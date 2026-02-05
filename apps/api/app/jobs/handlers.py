@@ -108,10 +108,28 @@ async def handle_evaluation_run(
         progress_callback=sync_progress,
     )
 
+    # Convert question results to dicts for JSON serialization
+    question_results_dicts = []
+    for qr in result.question_results:
+        question_results_dicts.append({
+            "question": qr.question,
+            "expected_sources": qr.expected_sources,
+            "retrieved_sources": qr.retrieved_sources,
+            "retrieved_scores": qr.retrieved_scores,
+            "is_hit": qr.is_hit,
+            "recall": qr.recall,
+            "reciprocal_rank": qr.reciprocal_rank,
+            "latency_ms": qr.latency_ms,
+            "generated_answer": qr.generated_answer,
+            "expected_answer": qr.expected_answer,
+            "answer_similarity": qr.answer_similarity,
+        })
+
     return {
         "evaluation_set_id": str(result.evaluation_set_id),
         "index_id": str(result.index_id),
         "metrics": result.metrics.model_dump(),
+        "question_results": question_results_dicts,
         "total_questions": result.total_questions,
         "successful_questions": result.successful_questions,
     }

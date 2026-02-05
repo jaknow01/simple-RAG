@@ -37,6 +37,8 @@ class EmbeddingModelFactory:
 
         if provider == EmbeddingProvider.OPENAI:
             return EmbeddingModelFactory._create_openai(config)
+        elif provider == EmbeddingProvider.GOOGLE:
+            return EmbeddingModelFactory._create_google(config)
         elif provider == EmbeddingProvider.HUGGINGFACE:
             return EmbeddingModelFactory._create_huggingface(config)
         elif provider == EmbeddingProvider.LOCAL:
@@ -62,6 +64,30 @@ class EmbeddingModelFactory:
 
         logger.info(f"Creating OpenAI embedding model: {config.model_name}")
         return OpenAIEmbedding(**kwargs)
+
+    @staticmethod
+    def _create_google(config: EmbeddingConfig) -> BaseEmbedding:
+        """Create Google (Gemini) embedding model."""
+        from llama_index.embeddings.gemini import GeminiEmbedding
+
+        settings = get_settings()
+
+        if not settings.google_api_key:
+            raise ValueError(
+                "Google API key not configured. Set GOOGLE_API_KEY environment variable."
+            )
+
+        kwargs: dict[str, Any] = {
+            "model_name": config.model_name,
+            "api_key": settings.google_api_key,
+        }
+
+        # Add task type if needed for Google embeddings
+        # task_type options: retrieval_query, retrieval_document, semantic_similarity, classification, clustering
+        # Default is retrieval_document for indexing
+
+        logger.info(f"Creating Google embedding model: {config.model_name}")
+        return GeminiEmbedding(**kwargs)
 
     @staticmethod
     def _create_huggingface(config: EmbeddingConfig) -> BaseEmbedding:
@@ -115,6 +141,7 @@ def get_embedding_model(config: EmbeddingConfig | None = None) -> BaseEmbedding:
 
 # Predefined embedding configurations
 EMBEDDING_PRESETS: dict[str, EmbeddingConfig] = {
+    # OpenAI embeddings
     "openai-small": EmbeddingConfig(
         provider=EmbeddingProvider.OPENAI,
         model_name="text-embedding-3-small",
@@ -130,6 +157,18 @@ EMBEDDING_PRESETS: dict[str, EmbeddingConfig] = {
         model_name="text-embedding-ada-002",
         dimensions=1536,
     ),
+    # Google (Gemini) embeddings
+    "google-embedding-001": EmbeddingConfig(
+        provider=EmbeddingProvider.GOOGLE,
+        model_name="models/embedding-001",
+        dimensions=768,
+    ),
+    "google-text-embedding-004": EmbeddingConfig(
+        provider=EmbeddingProvider.GOOGLE,
+        model_name="models/text-embedding-004",
+        dimensions=768,
+    ),
+    # HuggingFace embeddings
     "bge-small": EmbeddingConfig(
         provider=EmbeddingProvider.HUGGINGFACE,
         model_name="BAAI/bge-small-en-v1.5",

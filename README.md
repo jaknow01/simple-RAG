@@ -44,4 +44,91 @@ Building this project involved a rigorous process of **AI Steering**:
 ## Key Features
 * **Multi-format Ingestion:** Support for SQL databases (structured) and PDFs (unstructured).
 * **Granular RAG Tuning:** Interface for adjusting chunk sizes, overlap, and similarity thresholds.
+* **Flexible Document Parsing:** Choose between lightweight built-in readers or advanced OCR-based parsing.
 * **Fully Containerized:**
+
+---
+
+## Document Parser Configuration
+
+The platform supports two document parsing modes to balance ease of deployment with parsing quality.
+
+### LlamaIndex Built-in Readers (Default)
+Simple deployment with no external dependencies:
+```bash
+USE_PARSER_SERVICE=false
+docker compose up
+```
+
+**Capabilities:**
+- PDF: Basic text extraction (no OCR)
+- DOCX, HTML, Markdown: Full support
+- CSV, JSON: Full support
+
+**Best for:** Clean PDFs, structured documents, development environments
+
+### Parser Service with DeepDoc (Advanced)
+High-quality parsing with OCR and table extraction:
+```bash
+USE_PARSER_SERVICE=true
+docker compose --profile parser up
+```
+
+**Capabilities:**
+- PDF: Advanced OCR, layout preservation, table extraction
+- Vision-based segmentation for complex layouts
+- GPU acceleration support (4-7x faster than CPU)
+
+**Best for:** Scanned PDFs, documents with tables, production environments requiring high accuracy
+
+**Note:** Requires parser service container. See `.env.example` for GPU configuration options.
+
+---
+
+## Embedding Provider Configuration
+
+The platform supports multiple embedding providers, allowing you to choose based on cost, quality, and privacy requirements.
+
+### OpenAI Embeddings (Default)
+High-quality embeddings from OpenAI:
+```bash
+OPENAI_API_KEY=your-openai-api-key
+DEFAULT_EMBEDDING_PROVIDER=openai
+DEFAULT_EMBEDDING_MODEL=text-embedding-3-small
+```
+
+**Models:** text-embedding-3-small, text-embedding-3-large, text-embedding-ada-002
+
+**Best for:** Production environments, proven quality
+
+### Google (Gemini) Embeddings
+Cost-effective alternative with free tier:
+```bash
+GOOGLE_API_KEY=your-google-api-key
+DEFAULT_EMBEDDING_PROVIDER=google
+DEFAULT_EMBEDDING_MODEL=models/text-embedding-004
+```
+
+**Advantages:**
+- Free tier: 1M tokens/month
+- Lower cost: ~20% cheaper than OpenAI
+- Comparable quality
+- Great for development and testing
+
+**Best for:** Cost-conscious deployments, OpenAI backup
+
+### HuggingFace Embeddings
+Free, self-hosted embeddings:
+```bash
+DEFAULT_EMBEDDING_PROVIDER=huggingface
+DEFAULT_EMBEDDING_MODEL=BAAI/bge-base-en-v1.5
+```
+
+**Advantages:**
+- Completely free (no API costs)
+- Privacy (runs locally)
+- No API key required
+
+**Best for:** Development, privacy-sensitive applications, cost-free operation
+
+**Note:** See `docs/EMBEDDING_PROVIDERS_GUIDE.md` for detailed comparison and migration guide.

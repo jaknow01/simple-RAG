@@ -52,21 +52,42 @@ export default function EvaluationDetailPage() {
 
   const { data: evalSet, isLoading } = useQuery({
     queryKey: ["evaluations", id],
-    queryFn: () => evaluationsApi.get(id!),
+    queryFn: () => evaluationsApi.getSet(id!),
     enabled: !!id,
-    refetchInterval: (data) => {
-      if (data?.state?.data?.status === "running") return 3000
-      return false
-    },
+  })
+
+  const { data: runs } = useQuery({
+    queryKey: ["evaluation-runs", id],
+    queryFn: () => evaluationsApi.listRuns(0, 10, undefined, id),
+    enabled: !!id,
+    refetchInterval: 3000, // Refresh every 3 seconds to see updates
+  })
+
+  const latestRunId = runs?.items[0]?.id
+
+  const { data: latestRunDetails } = useQuery({
+    queryKey: ["evaluation-run-details", latestRunId],
+    queryFn: () => evaluationsApi.getRun(latestRunId!),
+    enabled: !!latestRunId,
   })
 
   const runMutation = useMutation({
-    mutationFn: () => evaluationsApi.run(id!),
-    onSuccess: () => {
+    mutationFn: (indexId: string) =>
+      evaluationsApi.run({
+        evaluation_set_id: id!,
+        index_id: indexId,
+        async_processing: true,
+      }),
+    onSuccess: (data) => {
+      console.log("Evaluation run started:", data)
       queryClient.invalidateQueries({ queryKey: ["evaluations", id] })
-      toast({ title: "Evaluation started" })
+      toast({
+        title: "Evaluation started",
+        description: `Run ID: ${data.run_id}. Check the Jobs page to see progress.`,
+      })
     },
     onError: (error) => {
+      console.error("Error starting evaluation:", error)
       toast({
         title: "Error",
         description: error.message,
@@ -76,7 +97,7 @@ export default function EvaluationDetailPage() {
   })
 
   const deleteMutation = useMutation({
-    mutationFn: () => evaluationsApi.delete(id!),
+    mutationFn: () => evaluationsApi.deleteSet(id!),
     onSuccess: () => {
       toast({ title: "Evaluation deleted" })
       navigate("/evaluations")
@@ -110,9 +131,8 @@ export default function EvaluationDetailPage() {
     )
   }
 
-  const completedQuestions = evalSet.results?.filter((r) => r.score !== null).length || 0
   const totalQuestions = evalSet.questions?.length || 0
-  const progress = totalQuestions > 0 ? (completedQuestions / totalQuestions) * 100 : 0
+  const latestRun = runs?.items[0] // Most recent run
 
   return (
     <div className="space-y-6">
@@ -125,30 +145,32 @@ export default function EvaluationDetailPage() {
             </Link>
           </Button>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-3xl font-bold">{evalSet.name}</h1>
-              <Badge variant={statusColors[evalSet.status]}>
-                {evalSet.status}
-              </Badge>
-            </div>
+            <h1 className="text-3xl font-bold">{evalSet.name}</h1>
             {evalSet.description && (
               <p className="text-muted-foreground">{evalSet.description}</p>
             )}
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {evalSet.status === "pending" && (
-            <Button onClick={() => runMutation.mutate()}>
-              <Play className="mr-2 h-4 w-4" />
-              Run Evaluation
-            </Button>
-          )}
-          {evalSet.status === "failed" && (
-            <Button onClick={() => runMutation.mutate()}>
-              <RefreshCw className="mr-2 h-4 w-4" />
-              Retry
-            </Button>
-          )}
+          <Button
+            onClick={() => {
+              const indexId = evalSet.metadata?.created_with_index_id
+              if (!indexId) {
+                toast({
+                  title: "Error",
+                  description: "This evaluation set doesn't have an associated index. Please create a new evaluation set.",
+                  variant: "destructive",
+                })
+                return
+              }
+              console.log("Running evaluation with index:", indexId)
+              runMutation.mutate(indexId)
+            }}
+            disabled={runMutation.isPending}
+          >
+            <Play className="mr-2 h-4 w-4" />
+            {runMutation.isPending ? "Starting..." : "Run Evaluation"}
+          </Button>
           <Button
             variant="destructive"
             onClick={() => {
@@ -162,36 +184,6 @@ export default function EvaluationDetailPage() {
           </Button>
         </div>
       </div>
-
-      {/* Running Progress */}
-      {evalSet.status === "running" && (
-        <Card className="border-blue-200 bg-blue-50">
-          <CardContent className="py-4">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-medium text-blue-800">
-                  Running evaluation...
-                </p>
-                <span className="text-sm text-blue-600">
-                  {completedQuestions}/{totalQuestions} questions
-                </span>
-              </div>
-              <Progress value={progress} />
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Error Message */}
-      {evalSet.status === "failed" && evalSet.error_message && (
-        <Card className="border-red-200 bg-red-50">
-          <CardContent className="py-4">
-            <p className="text-sm text-red-800">
-              <strong>Error:</strong> {evalSet.error_message}
-            </p>
-          </CardContent>
-        </Card>
-      )}
 
       {/* Stats */}
       <div className="grid gap-4 md:grid-cols-4">
@@ -210,14 +202,12 @@ export default function EvaluationDetailPage() {
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium flex items-center gap-2">
               <BarChart3 className="h-4 w-4" />
-              Average Score
+              Total Runs
             </CardTitle>
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {evalSet.average_score !== null
-                ? `${(evalSet.average_score * 100).toFixed(1)}%`
-                : "-"}
+              {runs?.total || 0}
             </div>
           </CardContent>
         </Card>
@@ -225,16 +215,13 @@ export default function EvaluationDetailPage() {
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium flex items-center gap-2">
               <Layers className="h-4 w-4" />
-              Index
+              Target Index
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <Link
-              to={`/indexes/${evalSet.index_id}`}
-              className="text-lg font-medium hover:underline"
-            >
-              {evalSet.index_name}
-            </Link>
+            <div className="text-lg font-medium">
+              {evalSet.metadata?.created_with_index_name || "-"}
+            </div>
           </CardContent>
         </Card>
         <Card>
@@ -246,13 +233,52 @@ export default function EvaluationDetailPage() {
           </CardHeader>
           <CardContent>
             <div className="text-lg font-medium">
-              {evalSet.completed_at
-                ? formatDate(evalSet.completed_at)
+              {latestRun?.created_at
+                ? formatDate(latestRun.created_at)
                 : "Never"}
             </div>
           </CardContent>
         </Card>
       </div>
+
+      {/* Evaluation Runs */}
+      {runs && runs.items.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Recent Runs</CardTitle>
+            <CardDescription>
+              Evaluation runs for this test set
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2">
+              {runs.items.map((run) => (
+                <div
+                  key={run.id}
+                  className="flex items-center justify-between border-b pb-2 last:border-0"
+                >
+                  <div>
+                    <p className="font-medium">Run {run.id.slice(0, 8)}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {formatDate(run.created_at)}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    {run.metrics.avg_answer_similarity !== undefined && (
+                      <p className="text-sm">
+                        Answer Similarity: {(run.metrics.avg_answer_similarity * 100).toFixed(1)}%
+                      </p>
+                    )}
+                    <p className="text-sm">
+                      Recall@5: {(run.metrics.recall_at_5 * 100).toFixed(1)}%
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Tabs defaultValue="results">
         <TabsList>
@@ -266,11 +292,11 @@ export default function EvaluationDetailPage() {
             <CardHeader>
               <CardTitle>Evaluation Results</CardTitle>
               <CardDescription>
-                Detailed results for each question
+                Detailed results from the latest run
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {!evalSet.results || evalSet.results.length === 0 ? (
+              {!latestRunDetails || !latestRunDetails.detailed_results || latestRunDetails.detailed_results.length === 0 ? (
                 <div className="flex flex-col items-center py-8">
                   <BarChart3 className="h-12 w-12 text-muted-foreground" />
                   <p className="mt-2 text-muted-foreground">
@@ -278,61 +304,70 @@ export default function EvaluationDetailPage() {
                   </p>
                 </div>
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="w-[50px]">#</TableHead>
-                      <TableHead>Question</TableHead>
-                      <TableHead>Score</TableHead>
-                      <TableHead>Latency</TableHead>
-                      <TableHead>Status</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {evalSet.results.map((result, i) => (
-                      <TableRow key={result.id}>
-                        <TableCell className="font-medium">{i + 1}</TableCell>
-                        <TableCell className="max-w-md">
-                          <p className="truncate">{result.question}</p>
-                          {result.answer && (
-                            <p className="text-sm text-muted-foreground truncate mt-1">
-                              {result.answer}
-                            </p>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {result.score !== null ? (
-                            <Badge
-                              variant={
-                                result.score >= 0.8
-                                  ? "success"
-                                  : result.score >= 0.5
-                                  ? "warning"
-                                  : "destructive"
-                              }
-                            >
-                              {(result.score * 100).toFixed(0)}%
+                <div className="space-y-4">
+                  {latestRunDetails.detailed_results.map((result: any, i: number) => (
+                    <div key={i} className="border rounded-lg p-4 space-y-3">
+                      <div className="flex items-start justify-between">
+                        <div className="flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold">Question {i + 1}</span>
+                            {result.answer_similarity !== null && result.answer_similarity !== undefined && (
+                              <Badge variant={
+                                result.answer_similarity >= 0.8 ? "default" :
+                                result.answer_similarity >= 0.5 ? "secondary" : "destructive"
+                              }>
+                                Similarity: {(result.answer_similarity * 100).toFixed(1)}%
+                              </Badge>
+                            )}
+                            <Badge variant="outline">
+                              Recall: {(result.recall * 100).toFixed(0)}%
                             </Badge>
-                          ) : (
-                            "-"
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {result.latency_ms ? `${result.latency_ms}ms` : "-"}
-                        </TableCell>
-                        <TableCell>
-                          {result.score !== null ? (
-                            <CheckCircle2 className="h-4 w-4 text-green-600" />
-                          ) : result.error ? (
-                            <XCircle className="h-4 w-4 text-red-600" />
-                          ) : (
-                            <Clock className="h-4 w-4 text-muted-foreground" />
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                          </div>
+                          <p className="mt-2 text-sm font-medium">{result.question}</p>
+                        </div>
+                        <span className="text-xs text-muted-foreground">
+                          {result.latency_ms.toFixed(0)}ms
+                        </span>
+                      </div>
+
+                      {result.generated_answer && (
+                        <div className="space-y-1">
+                          <p className="text-xs font-medium text-muted-foreground">Generated Answer:</p>
+                          <p className="text-sm bg-muted p-3 rounded">{result.generated_answer}</p>
+                        </div>
+                      )}
+
+                      {result.expected_answer && (
+                        <div className="space-y-1">
+                          <p className="text-xs font-medium text-muted-foreground">Expected Answer:</p>
+                          <p className="text-sm bg-muted/50 p-3 rounded border border-dashed">
+                            {result.expected_answer}
+                          </p>
+                        </div>
+                      )}
+
+                      {result.retrieved_sources && result.retrieved_sources.length > 0 && (
+                        <div className="space-y-1">
+                          <p className="text-xs font-medium text-muted-foreground">
+                            Retrieved Sources ({result.retrieved_sources.length}):
+                          </p>
+                          <div className="flex flex-wrap gap-1">
+                            {result.retrieved_sources.slice(0, 3).map((source: string, idx: number) => (
+                              <Badge key={idx} variant="outline" className="text-xs">
+                                {source}
+                              </Badge>
+                            ))}
+                            {result.retrieved_sources.length > 3 && (
+                              <Badge variant="outline" className="text-xs">
+                                +{result.retrieved_sources.length - 3} more
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               )}
             </CardContent>
           </Card>
@@ -376,38 +411,44 @@ export default function EvaluationDetailPage() {
             <CardHeader>
               <CardTitle>Aggregate Metrics</CardTitle>
               <CardDescription>
-                Overall evaluation statistics
+                Metrics from the latest evaluation run
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {evalSet.status !== "completed" ? (
+              {!latestRunDetails ? (
                 <div className="flex flex-col items-center py-8">
                   <BarChart3 className="h-12 w-12 text-muted-foreground" />
                   <p className="mt-2 text-muted-foreground">
-                    Metrics will be available after the evaluation completes.
+                    Metrics will be available after running an evaluation.
                   </p>
                 </div>
               ) : (
                 <div className="grid gap-6 md:grid-cols-2">
                   <div className="space-y-4">
-                    <h4 className="font-medium">Score Distribution</h4>
+                    <h4 className="font-medium">Retrieval Metrics</h4>
                     <div className="space-y-2">
                       <div className="flex items-center justify-between text-sm">
-                        <span>Excellent (80-100%)</span>
+                        <span>Recall@3</span>
                         <span className="font-medium">
-                          {evalSet.results?.filter((r) => r.score !== null && r.score >= 0.8).length || 0}
+                          {(latestRunDetails.metrics.recall_at_3 * 100).toFixed(1)}%
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-sm">
-                        <span>Good (50-79%)</span>
+                        <span>Recall@5</span>
                         <span className="font-medium">
-                          {evalSet.results?.filter((r) => r.score !== null && r.score >= 0.5 && r.score < 0.8).length || 0}
+                          {(latestRunDetails.metrics.recall_at_5 * 100).toFixed(1)}%
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-sm">
-                        <span>Poor (0-49%)</span>
+                        <span>Recall@10</span>
                         <span className="font-medium">
-                          {evalSet.results?.filter((r) => r.score !== null && r.score < 0.5).length || 0}
+                          {(latestRunDetails.metrics.recall_at_10 * 100).toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-sm">
+                        <span>MRR</span>
+                        <span className="font-medium">
+                          {latestRunDetails.metrics.mrr.toFixed(3)}
                         </span>
                       </div>
                     </div>
@@ -418,32 +459,31 @@ export default function EvaluationDetailPage() {
                       <div className="flex items-center justify-between text-sm">
                         <span>Average Latency</span>
                         <span className="font-medium">
-                          {evalSet.results && evalSet.results.length > 0
-                            ? `${Math.round(
-                                evalSet.results.reduce((sum, r) => sum + (r.latency_ms || 0), 0) /
-                                  evalSet.results.filter((r) => r.latency_ms).length
-                              )}ms`
-                            : "-"}
+                          {latestRunDetails.metrics.avg_latency_ms.toFixed(0)}ms
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-sm">
-                        <span>Success Rate</span>
+                        <span>Total Questions</span>
                         <span className="font-medium">
-                          {evalSet.results && evalSet.results.length > 0
-                            ? `${(
-                                (evalSet.results.filter((r) => r.score !== null).length /
-                                  evalSet.results.length) *
-                                100
-                              ).toFixed(0)}%`
-                            : "-"}
+                          {latestRunDetails.metrics.total_queries}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between text-sm">
-                        <span>Errors</span>
-                        <span className="font-medium">
-                          {evalSet.results?.filter((r) => r.error).length || 0}
-                        </span>
-                      </div>
+                      {latestRunDetails.metrics.avg_answer_similarity !== null && (
+                        <>
+                          <div className="flex items-center justify-between text-sm">
+                            <span>Avg Answer Similarity</span>
+                            <span className="font-medium">
+                              {(latestRunDetails.metrics.avg_answer_similarity * 100).toFixed(1)}%
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-sm">
+                            <span>Questions with Answers</span>
+                            <span className="font-medium">
+                              {latestRunDetails.metrics.questions_with_answers}
+                            </span>
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

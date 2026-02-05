@@ -159,7 +159,18 @@ class ParserServiceReader(BaseReader):
         base_metadata["document_id"] = document_id
         base_metadata["page_count"] = result.page_count
 
+        # DEBUG: Log first few chunks to verify text content
+        if result.chunks:
+            logger.info(f"DEBUG: Received {len(result.chunks)} chunks from parser")
+            logger.info(f"DEBUG: First chunk text length: {len(result.chunks[0].text)}")
+            logger.info(f"DEBUG: First chunk text preview: {result.chunks[0].text[:200]}")
+
         for chunk in result.chunks:
+            # DEBUG: Check for empty chunks
+            if not chunk.text or not chunk.text.strip():
+                logger.error(f"DEBUG: Empty chunk at index {chunk.metadata.chunk_index}!")
+                continue  # Skip empty chunks
+
             metadata = {
                 **base_metadata,
                 "chunk_index": chunk.metadata.chunk_index,

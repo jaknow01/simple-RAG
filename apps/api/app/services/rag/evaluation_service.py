@@ -38,6 +38,11 @@ class QuestionResult:
     reciprocal_rank: float  # 1/rank of first relevant doc (0 if none)
     latency_ms: float
 
+    # Answer quality fields (only set when expected_answer is provided)
+    generated_answer: str | None = None
+    expected_answer: str | None = None
+    answer_similarity: float | None = None  # Cosine similarity (0-1)
+
 
 @dataclass
 class EvaluationRunResult:
@@ -137,6 +142,9 @@ class EvaluationService:
                         recall=0.0,
                         reciprocal_rank=0.0,
                         latency_ms=0.0,
+                        generated_answer=None,
+                        expected_answer=question.expected_answer,
+                        answer_similarity=None,
                     )
                 )
 
@@ -188,6 +196,29 @@ class EvaluationService:
             top_k=max_k,
         )
 
+        # Always generate answer to show in results
+        generated_answer = None
+        answer_similarity = None
+
+        try:
+            # Generate answer using the retrieved nodes
+            generated_answer = await self.query_service._generate_answer(
+                query=question.question,
+                nodes=result.nodes,
+                config=config,
+            )
+
+            # Compute similarity only if expected_answer is provided
+            if question.expected_answer:
+                answer_similarity = await self._compute_answer_similarity(
+                    generated_answer,
+                    question.expected_answer,
+                    config.embedding,
+                )
+        except Exception as e:
+            logger.error(f"Failed to generate/compare answer: {e}")
+            # Continue with retrieval metrics even if answer generation fails
+
         latency_ms = (time.time() - start_time) * 1000
 
         # Extract retrieved sources
@@ -229,6 +260,9 @@ class EvaluationService:
             recall=recall,
             reciprocal_rank=reciprocal_rank,
             latency_ms=latency_ms,
+            generated_answer=generated_answer,
+            expected_answer=question.expected_answer,
+            answer_similarity=answer_similarity,
         )
 
     def _extract_source_id(self, metadata: dict[str, Any]) -> str:
@@ -244,6 +278,46 @@ class EvaluationService:
 
         # Fallback to node_id or hash
         return metadata.get("node_id", str(hash(str(metadata))))
+
+    async def _compute_answer_similarity(
+        self,
+        generated: str,
+        expected: str,
+        embedding_config: Any,
+    ) -> float:
+        """
+        Compute cosine similarity between generated and expected answers.
+
+        Args:
+            generated: Generated answer text
+            expected: Expected answer text
+            embedding_config: Embedding configuration
+
+        Returns:
+            Cosine similarity score (0.0 to 1.0)
+        """
+        try:
+            from sklearn.metrics.pairwise import cosine_similarity
+            import numpy as np
+            from apps.api.app.services.llm.embeddings import get_embedding_model
+
+            # Get embedding model from config
+            embed_model = get_embedding_model(embedding_config)
+
+            # Generate embeddings
+            generated_emb = embed_model.get_text_embedding(generated)
+            expected_emb = embed_model.get_text_embedding(expected)
+
+            # Compute cosine similarity
+            similarity = cosine_similarity(
+                [np.array(generated_emb)],
+                [np.array(expected_emb)]
+            )[0][0]
+
+            return float(similarity)
+        except Exception as e:
+            logger.error(f"Error computing answer similarity: {e}")
+            return 0.0
 
     def _compute_metrics(
         self,
@@ -283,6 +357,19 @@ class EvaluationService:
 
         # Compute MRR
         metrics.mrr = self._compute_mrr(results)
+
+        # Compute answer similarity metrics
+        similarities = [
+            r.answer_similarity
+            for r in results
+            if r.answer_similarity is not None
+        ]
+
+        if similarities:
+            metrics.avg_answer_similarity = sum(similarities) / len(similarities)
+            metrics.min_answer_similarity = min(similarities)
+            metrics.max_answer_similarity = max(similarities)
+            metrics.questions_with_answers = len(similarities)
 
         return metrics
 

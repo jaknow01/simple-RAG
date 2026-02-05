@@ -391,34 +391,56 @@ class ParserService:
                     # This handles the case where DeepDoc returns character-level or word-level boxes
                     logger.info(f"PDF parser returned {len(parsed_chunks)} boxes, merging with chunk_size={chunk_size}")
 
-                    # Convert to format expected by naive_merge: list of (text, position) tuples
-                    sections_for_merge = [(chunk[0], "") for chunk in parsed_chunks if chunk[0]]
+                    # DEBUG: Check what raw boxes look like
+                    if parsed_chunks:
+                        logger.info(f"DEBUG: First 5 box texts: {[chunk[0][:50] for chunk in parsed_chunks[:5]]}")
+                        logger.info(f"DEBUG: First box full text: {repr(parsed_chunks[0][0][:200])}")
+
+                    # CRITICAL FIX: DeepDoc returns character-level boxes. Join them into words first.
+                    # naive_merge is designed for sentences/paragraphs, not individual characters.
+                    # Join all box texts WITHOUT spaces to form proper words.
+                    logger.info(f"Joining {len(parsed_chunks)} character-level boxes into full text")
+                    full_text = "".join(chunk[0] for chunk in parsed_chunks if chunk[0])
+
+                    # Now merge the full text into chunks
+                    sections_for_merge = [(full_text, "")]
 
                     # Use RAGFlow's native merging function
                     merged_texts = naive_merge(sections_for_merge, chunk_token_num=chunk_size, delimiter="\n。；！？")
 
-                    # Post-process to fix character-per-line format from DeepDoc
-                    # DeepDoc sometimes outputs each character on a separate line
+                    # DEBUG: Check what naive_merge returns
+                    if merged_texts:
+                        logger.info(f"DEBUG: After naive_merge, got {len(merged_texts)} texts")
+                        logger.info(f"DEBUG: First merged text preview: {repr(merged_texts[0][:200])}")
+
+                    # Post-process: clean up the text
+                    import re
                     cleaned_texts = []
                     for text in merged_texts:
                         if text:
-                            # Remove excessive newlines while preserving paragraph breaks
-                            # Replace single newlines with spaces (join characters/words)
-                            # Keep double+ newlines as paragraph breaks
-                            import re
-                            # First normalize: replace multiple newlines with placeholder
-                            text = re.sub(r'\n\n+', '<<<PARAGRAPH>>>', text)
-                            # Replace single newlines with space (joins characters)
-                            text = re.sub(r'\n', ' ', text)
-                            # Restore paragraph breaks
-                            text = text.replace('<<<PARAGRAPH>>>', '\n\n')
-                            # Clean up extra spaces
-                            text = re.sub(r' +', ' ', text)
-                            cleaned_texts.append(text.strip())
+                            # Normalize whitespace: replace multiple spaces/newlines with single space
+                            text = re.sub(r'\s+', ' ', text)
+                            # Clean up and strip
+                            text = text.strip()
+                            if text:
+                                cleaned_texts.append(text)
 
                     # Convert back to [text, metadata] format
                     chunks = [[text, {"type": "text"}] for text in cleaned_texts if text and text.strip()]
                     logger.info(f"After merging and cleaning: {len(chunks)} chunks")
+
+                    # DEBUG: Log first 3 chunks to verify text content
+                    if chunks:
+                        logger.info(f"DEBUG: First chunk text length: {len(chunks[0][0])}")
+                        logger.info(f"DEBUG: First chunk preview: {chunks[0][0][:200]}")
+                        if len(chunks) > 1:
+                            logger.info(f"DEBUG: Second chunk text length: {len(chunks[1][0])}")
+                            logger.info(f"DEBUG: Second chunk preview: {chunks[1][0][:200]}")
+
+                    # DEBUG: Check for any empty chunks that slipped through
+                    empty_chunks = [i for i, chunk in enumerate(chunks) if not chunk[0] or not chunk[0].strip()]
+                    if empty_chunks:
+                        logger.error(f"DEBUG: Found {len(empty_chunks)} empty chunks at indices: {empty_chunks[:10]}")
 
                     # Add tables as separate chunks
                     for table in tables:

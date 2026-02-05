@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     parser_host: str = "localhost"
     parser_port: int = 8000
     parser_service_timeout: int = 1800  # seconds (30 minutes for OCR-heavy docs)
+    use_parser_service: bool = Field(
+        default=False,
+        description="Use parser microservice for advanced OCR/table extraction. "
+        "When False, uses LlamaIndex built-in readers (lightweight, no OCR)."
+    )
 
     @property
     def parser_service_url(self) -> str:
@@ -70,7 +75,20 @@ class Settings(BaseSettings):
 
     # LLM Settings
     openai_api_key: str | None = None
+    google_api_key: str | None = None
+
+    # Embedding Provider Configuration
+    default_embedding_provider: Literal["openai", "google", "huggingface", "local"] = Field(
+        default="openai",
+        description="Default embedding provider (openai, google, huggingface, local)"
+    )
     default_embedding_model: str = "text-embedding-3-small"
+
+    # LLM Provider Configuration
+    default_llm_provider: Literal["openai", "google", "anthropic", "local"] = Field(
+        default="openai",
+        description="Default LLM provider (openai, google, anthropic, local)"
+    )
     default_llm_model: str = "gpt-4o-mini"
 
     # RAG Defaults

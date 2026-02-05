@@ -1,6 +1,7 @@
+import React from "react"
 import { useParams, Link, useNavigate } from "react-router-dom"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { useForm } from "react-hook-form"
+import { useForm, Controller } from "react-hook-form"
 import { configsApi } from "@/lib/api"
 import type { RAGConfigUpdateRequest, ChunkingStrategy, EmbeddingProvider, RetrievalMode, LLMProvider } from "@/lib/api"
 import { Button } from "@/components/ui/button"
@@ -47,7 +48,30 @@ export default function ConfigDetailPage() {
     queryFn: configsApi.getDefaults,
   })
 
-  const form = useForm<RAGConfigUpdateRequest>()
+  const form = useForm<RAGConfigUpdateRequest>({
+    defaultValues: config ? {
+      name: config.name,
+      description: config.description || "",
+      chunking: config.chunking,
+      embedding: config.embedding,
+      retrieval: config.retrieval,
+      llm: config.llm,
+    } : undefined,
+  })
+
+  // Reset form when config changes
+  React.useEffect(() => {
+    if (config) {
+      form.reset({
+        name: config.name,
+        description: config.description || "",
+        chunking: config.chunking,
+        embedding: config.embedding,
+        retrieval: config.retrieval,
+        llm: config.llm,
+      })
+    }
+  }, [config, form])
 
   const updateMutation = useMutation({
     mutationFn: (data: RAGConfigUpdateRequest) => configsApi.update(id!, data),
@@ -68,38 +92,9 @@ export default function ConfigDetailPage() {
     },
   })
 
-  const handleSave = () => {
-    if (!config) return
-
-    const data: RAGConfigUpdateRequest = {
-      name: (document.getElementById("name") as HTMLInputElement)?.value || config.name,
-      description: (document.getElementById("description") as HTMLTextAreaElement)?.value,
-      chunking: {
-        strategy: (document.getElementById("chunking-strategy") as HTMLSelectElement)?.value as ChunkingStrategy || config.chunking.strategy,
-        chunk_size: parseInt((document.getElementById("chunk-size") as HTMLInputElement)?.value) || config.chunking.chunk_size,
-        chunk_overlap: parseInt((document.getElementById("chunk-overlap") as HTMLInputElement)?.value) || config.chunking.chunk_overlap,
-      },
-      embedding: {
-        provider: (document.getElementById("embedding-provider") as HTMLSelectElement)?.value as EmbeddingProvider || config.embedding.provider,
-        model_name: (document.getElementById("embedding-model") as HTMLInputElement)?.value || config.embedding.model_name,
-        batch_size: parseInt((document.getElementById("embedding-batch") as HTMLInputElement)?.value) || config.embedding.batch_size,
-      },
-      retrieval: {
-        mode: (document.getElementById("retrieval-mode") as HTMLSelectElement)?.value as RetrievalMode || config.retrieval.mode,
-        top_k: parseInt((document.getElementById("top-k") as HTMLInputElement)?.value) || config.retrieval.top_k,
-        alpha: parseFloat((document.getElementById("alpha") as HTMLInputElement)?.value) || config.retrieval.alpha,
-        enable_rerank: (document.getElementById("enable-rerank") as HTMLInputElement)?.checked ?? config.retrieval.enable_rerank,
-      },
-      llm: {
-        provider: (document.getElementById("llm-provider") as HTMLSelectElement)?.value as LLMProvider || config.llm.provider,
-        model_name: (document.getElementById("llm-model") as HTMLInputElement)?.value || config.llm.model_name,
-        temperature: parseFloat((document.getElementById("temperature") as HTMLInputElement)?.value) || config.llm.temperature,
-        max_tokens: parseInt((document.getElementById("max-tokens") as HTMLInputElement)?.value) || config.llm.max_tokens,
-      },
-    }
-
+  const handleSave = form.handleSubmit((data) => {
     updateMutation.mutate(data)
-  }
+  })
 
   if (isLoading) {
     return (
@@ -185,7 +180,7 @@ export default function ConfigDetailPage() {
                 <Label htmlFor="name">Name</Label>
                 <Input
                   id="name"
-                  defaultValue={config.name}
+                  {...form.register("name")}
                   disabled={!config.is_mutable}
                 />
               </div>
@@ -193,7 +188,7 @@ export default function ConfigDetailPage() {
                 <Label htmlFor="description">Description</Label>
                 <Textarea
                   id="description"
-                  defaultValue={config.description || ""}
+                  {...form.register("description")}
                   disabled={!config.is_mutable}
                 />
               </div>
@@ -210,20 +205,27 @@ export default function ConfigDetailPage() {
             <CardContent className="space-y-6">
               <div className="space-y-2">
                 <Label htmlFor="chunking-strategy">Strategy</Label>
-                <Select
-                  defaultValue={config.chunking.strategy}
-                  disabled={!config.is_mutable}
-                >
-                  <SelectTrigger id="chunking-strategy">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="token">Token-based</SelectItem>
-                    <SelectItem value="sentence">Sentence-based</SelectItem>
-                    <SelectItem value="semantic">Semantic</SelectItem>
-                    <SelectItem value="fixed">Fixed character</SelectItem>
-                  </SelectContent>
-                </Select>
+                <Controller
+                  name="chunking.strategy"
+                  control={form.control}
+                  render={({ field }) => (
+                    <Select
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      disabled={!config.is_mutable}
+                    >
+                      <SelectTrigger id="chunking-strategy">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="token">Token-based</SelectItem>
+                        <SelectItem value="sentence">Sentence-based</SelectItem>
+                        <SelectItem value="semantic">Semantic</SelectItem>
+                        <SelectItem value="fixed">Fixed character</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
                 <p className="text-sm text-muted-foreground">
                   Token-based is recommended for most use cases
                 </p>
@@ -238,7 +240,7 @@ export default function ConfigDetailPage() {
                   type="number"
                   min={100}
                   max={8000}
-                  defaultValue={config.chunking.chunk_size}
+                  {...form.register("chunking.chunk_size", { valueAsNumber: true })}
                   disabled={!config.is_mutable}
                 />
                 <p className="text-sm text-muted-foreground">
@@ -253,7 +255,7 @@ export default function ConfigDetailPage() {
                   type="number"
                   min={0}
                   max={1000}
-                  defaultValue={config.chunking.chunk_overlap}
+                  {...form.register("chunking.chunk_overlap", { valueAsNumber: true })}
                   disabled={!config.is_mutable}
                 />
                 <p className="text-sm text-muted-foreground">
@@ -273,26 +275,34 @@ export default function ConfigDetailPage() {
             <CardContent className="space-y-6">
               <div className="space-y-2">
                 <Label htmlFor="embedding-provider">Provider</Label>
-                <Select
-                  defaultValue={config.embedding.provider}
-                  disabled={!config.is_mutable}
-                >
-                  <SelectTrigger id="embedding-provider">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="openai">OpenAI</SelectItem>
-                    <SelectItem value="huggingface">HuggingFace</SelectItem>
-                    <SelectItem value="local">Local (Ollama)</SelectItem>
-                  </SelectContent>
-                </Select>
+                <Controller
+                  name="embedding.provider"
+                  control={form.control}
+                  render={({ field }) => (
+                    <Select
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      disabled={!config.is_mutable}
+                    >
+                      <SelectTrigger id="embedding-provider">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="openai">OpenAI</SelectItem>
+                        <SelectItem value="google">Google</SelectItem>
+                        <SelectItem value="huggingface">HuggingFace</SelectItem>
+                        <SelectItem value="local">Local (Ollama)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
               </div>
 
               <div className="space-y-2">
                 <Label htmlFor="embedding-model">Model Name</Label>
                 <Input
                   id="embedding-model"
-                  defaultValue={config.embedding.model_name}
+                  {...form.register("embedding.model_name")}
                   disabled={!config.is_mutable}
                   placeholder="text-embedding-3-small"
                 />
@@ -308,7 +318,7 @@ export default function ConfigDetailPage() {
                   type="number"
                   min={1}
                   max={1000}
-                  defaultValue={config.embedding.batch_size}
+                  {...form.register("embedding.batch_size", { valueAsNumber: true })}
                   disabled={!config.is_mutable}
                 />
               </div>
@@ -325,19 +335,26 @@ export default function ConfigDetailPage() {
             <CardContent className="space-y-6">
               <div className="space-y-2">
                 <Label htmlFor="retrieval-mode">Retrieval Mode</Label>
-                <Select
-                  defaultValue={config.retrieval.mode}
-                  disabled={!config.is_mutable}
-                >
-                  <SelectTrigger id="retrieval-mode">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="dense">Dense (Vector only)</SelectItem>
-                    <SelectItem value="sparse">Sparse (BM25 only)</SelectItem>
-                    <SelectItem value="hybrid">Hybrid (Dense + BM25)</SelectItem>
-                  </SelectContent>
-                </Select>
+                <Controller
+                  name="retrieval.mode"
+                  control={form.control}
+                  render={({ field }) => (
+                    <Select
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      disabled={!config.is_mutable}
+                    >
+                      <SelectTrigger id="retrieval-mode">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="dense">Dense (Vector only)</SelectItem>
+                        <SelectItem value="sparse">Sparse (BM25 only)</SelectItem>
+                        <SelectItem value="hybrid">Hybrid (Dense + BM25)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
                 <p className="text-sm text-muted-foreground">
                   Hybrid mode combines vector similarity with keyword matching for best results
                 </p>
@@ -352,7 +369,7 @@ export default function ConfigDetailPage() {
                   type="number"
                   min={1}
                   max={100}
-                  defaultValue={config.retrieval.top_k}
+                  {...form.register("retrieval.top_k", { valueAsNumber: true })}
                   disabled={!config.is_mutable}
                 />
               </div>
@@ -365,7 +382,7 @@ export default function ConfigDetailPage() {
                   min={0}
                   max={1}
                   step={0.1}
-                  defaultValue={config.retrieval.alpha}
+                  {...form.register("retrieval.alpha", { valueAsNumber: true })}
                   disabled={!config.is_mutable}
                 />
                 <p className="text-sm text-muted-foreground">
@@ -384,7 +401,9 @@ export default function ConfigDetailPage() {
                 </div>
                 <Switch
                   id="enable-rerank"
-                  defaultChecked={config.retrieval.enable_rerank}
+                  {...form.register("retrieval.enable_rerank")}
+                  checked={form.watch("retrieval.enable_rerank")}
+                  onCheckedChange={(checked) => form.setValue("retrieval.enable_rerank", checked)}
                   disabled={!config.is_mutable}
                 />
               </div>
@@ -401,26 +420,34 @@ export default function ConfigDetailPage() {
             <CardContent className="space-y-6">
               <div className="space-y-2">
                 <Label htmlFor="llm-provider">Provider</Label>
-                <Select
-                  defaultValue={config.llm.provider}
-                  disabled={!config.is_mutable}
-                >
-                  <SelectTrigger id="llm-provider">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="openai">OpenAI</SelectItem>
-                    <SelectItem value="anthropic">Anthropic</SelectItem>
-                    <SelectItem value="local">Local (Ollama)</SelectItem>
-                  </SelectContent>
-                </Select>
+                <Controller
+                  name="llm.provider"
+                  control={form.control}
+                  render={({ field }) => (
+                    <Select
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      disabled={!config.is_mutable}
+                    >
+                      <SelectTrigger id="llm-provider">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="openai">OpenAI</SelectItem>
+                        <SelectItem value="google">Google</SelectItem>
+                        <SelectItem value="anthropic">Anthropic</SelectItem>
+                        <SelectItem value="local">Local (Ollama)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
               </div>
 
               <div className="space-y-2">
                 <Label htmlFor="llm-model">Model Name</Label>
                 <Input
                   id="llm-model"
-                  defaultValue={config.llm.model_name}
+                  {...form.register("llm.model_name")}
                   disabled={!config.is_mutable}
                   placeholder="gpt-4o-mini"
                 />
@@ -439,7 +466,7 @@ export default function ConfigDetailPage() {
                   min={0}
                   max={2}
                   step={0.1}
-                  defaultValue={config.llm.temperature}
+                  {...form.register("llm.temperature", { valueAsNumber: true })}
                   disabled={!config.is_mutable}
                 />
                 <p className="text-sm text-muted-foreground">
@@ -454,7 +481,7 @@ export default function ConfigDetailPage() {
                   type="number"
                   min={1}
                   max={128000}
-                  defaultValue={config.llm.max_tokens}
+                  {...form.register("llm.max_tokens", { valueAsNumber: true })}
                   disabled={!config.is_mutable}
                 />
               </div>

@@ -73,40 +73,44 @@ class RetrieverFactory:
 
         logger.info(f"Creating BM25 retriever with top_k={config.top_k}")
 
-        # Get nodes from the index's docstore
+        # Check if docstore has nodes (index created in memory)
+        # or if we need to load from vector store (index loaded from storage)
         nodes = list(index.docstore.docs.values())
 
-        return BM25Retriever.from_defaults(
-            nodes=nodes,
-            similarity_top_k=config.top_k,
-        )
+        if nodes:
+            # Nodes available in docstore (in-memory index)
+            logger.info(f"Using {len(nodes)} nodes from docstore for BM25")
+            return BM25Retriever.from_defaults(
+                nodes=nodes,
+                similarity_top_k=config.top_k,
+            )
+        else:
+            # No nodes in docstore - pass the index instead
+            # BM25Retriever will load nodes from the index
+            logger.info("Docstore empty, passing index to BM25 retriever")
+            return BM25Retriever.from_defaults(
+                index=index,
+                similarity_top_k=config.top_k,
+            )
 
     @staticmethod
     def _create_hybrid_retriever(
         index: VectorStoreIndex,
         config: RetrievalConfig,
     ) -> BaseRetriever:
-        """Create a hybrid retriever combining dense and sparse."""
-        from .fusion import RRFRetriever
-
-        # Create both retrievers
-        dense_retriever = RetrieverFactory._create_dense_retriever(index, config)
-
-        try:
-            sparse_retriever = RetrieverFactory._create_sparse_retriever(index, config)
-        except ImportError:
-            logger.warning("BM25 not available, using dense-only retrieval")
-            return dense_retriever
-
+        """Create a hybrid retriever using Qdrant's native hybrid search."""
         logger.info(
-            f"Creating hybrid retriever with top_k={config.top_k}, "
+            f"Creating Qdrant native hybrid retriever with top_k={config.top_k}, "
             f"alpha={config.alpha}"
         )
 
-        return RRFRetriever(
-            retrievers=[dense_retriever, sparse_retriever],
-            weights=[config.alpha, 1 - config.alpha],
-            top_k=config.top_k,
+        # Use Qdrant's native hybrid search (dense + sparse vectors)
+        # The alpha parameter controls the fusion weight between dense and sparse
+        return index.as_retriever(
+            similarity_top_k=config.top_k,
+            vector_store_kwargs={
+                "alpha": config.alpha,  # Fusion weight for hybrid search
+            },
         )
 
 

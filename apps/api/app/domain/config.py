@@ -3,7 +3,7 @@
 from enum import Enum
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .base import DomainModel, Entity
 
@@ -21,6 +21,7 @@ class EmbeddingProvider(str, Enum):
     """Available embedding providers."""
 
     OPENAI = "openai"
+    GOOGLE = "google"
     HUGGINGFACE = "huggingface"
     LOCAL = "local"
 
@@ -50,10 +51,27 @@ class ChunkingConfig(DomainModel):
 class EmbeddingConfig(DomainModel):
     """Configuration for embedding model."""
 
-    provider: EmbeddingProvider = Field(default=EmbeddingProvider.OPENAI)
-    model_name: str = Field(default="text-embedding-3-small")
+    provider: EmbeddingProvider | None = Field(default=None)
+    model_name: str | None = Field(default=None)
     dimensions: int | None = Field(default=None, ge=64, le=4096)
     batch_size: int = Field(default=100, ge=1, le=1000)
+
+    @model_validator(mode='after')
+    def set_defaults_from_settings(self):
+        """Set provider and model_name from settings if not explicitly provided."""
+        # Import here to avoid circular dependency
+        from apps.api.app.core.config import get_settings
+
+        settings = get_settings()
+
+        # Set defaults from environment if None
+        if self.provider is None:
+            self.provider = EmbeddingProvider(settings.default_embedding_provider)
+        if self.model_name is None:
+            self.model_name = settings.default_embedding_model
+        # Note: dimensions is automatically determined from the embedding model at runtime
+
+        return self
 
 
 class RetrievalConfig(DomainModel):
@@ -79,10 +97,24 @@ class RetrievalConfig(DomainModel):
 class LLMConfig(DomainModel):
     """Configuration for the LLM used in generation."""
 
-    provider: Literal["openai", "anthropic", "local"] = Field(default="openai")
-    model_name: str = Field(default="gpt-4o-mini")
+    provider: Literal["openai", "google", "anthropic", "local"] | None = Field(default=None)
+    model_name: str | None = Field(default=None)
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     max_tokens: int = Field(default=1024, ge=1, le=128000)
+
+    @model_validator(mode='after')
+    def set_defaults_from_settings(self):
+        """Set provider and model_name from settings if not explicitly provided."""
+        from apps.api.app.core.config import get_settings
+
+        settings = get_settings()
+
+        if self.provider is None:
+            self.provider = settings.default_llm_provider
+        if self.model_name is None:
+            self.model_name = settings.default_llm_model
+
+        return self
 
 
 class RAGConfig(DomainModel):

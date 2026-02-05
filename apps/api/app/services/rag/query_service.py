@@ -129,12 +129,14 @@ class QueryService:
                 logger.info(f"Reranked to {len(nodes)} nodes")
 
         if not generate_answer:
+            # Handle mode being either string or enum
+            mode_value = config.retrieval.mode if isinstance(config.retrieval.mode, str) else config.retrieval.mode.value
             return RetrievalResult(
                 query=query,
                 nodes=nodes,
                 metadata={
                     "index_id": str(index_id),
-                    "retrieval_mode": config.retrieval.mode.value,
+                    "retrieval_mode": mode_value,
                     "top_k": config.retrieval.top_k,
                 },
             )
@@ -142,13 +144,15 @@ class QueryService:
         # Generate answer using "stuff" approach
         answer = await self._generate_answer(query, nodes, config)
 
+        # Handle mode being either string or enum
+        mode_value = config.retrieval.mode if isinstance(config.retrieval.mode, str) else config.retrieval.mode.value
         return QueryResult(
             query=query,
             answer=answer,
             source_nodes=nodes,
             metadata={
                 "index_id": str(index_id),
-                "retrieval_mode": config.retrieval.mode.value,
+                "retrieval_mode": mode_value,
                 "top_k": config.retrieval.top_k,
                 "model": config.llm.model_name,
             },

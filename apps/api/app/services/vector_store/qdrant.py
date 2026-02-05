@@ -39,7 +39,7 @@ class QdrantVectorStore(VectorStoreProvider):
                 host=self._settings.qdrant_host,
                 port=self._settings.qdrant_http_port,
                 api_key=self._settings.qdrant_api_key,
-                prefer_grpc=self._settings.qdrant_prefer_grpc,
+                prefer_grpc=False,  # Use HTTP for better error messages
             )
         return self._client
 
@@ -53,23 +53,76 @@ class QdrantVectorStore(VectorStoreProvider):
         Returns:
             LlamaIndex QdrantVectorStore instance
         """
+        logger.info(
+            f"get_vector_store called: collection={config.collection_name}, "
+            f"enable_sparse={config.enable_sparse}, "
+            f"dense_vector_name={config.dense_vector_name}, "
+            f"sparse_vector_name={config.sparse_vector_name}"
+        )
+
         kwargs: dict[str, Any] = {
             "collection_name": config.collection_name,
             "client": self.client,
             "dense_vector_name": config.dense_vector_name,
-            "sparse_vector_name": config.sparse_vector_name,
+            "enable_hybrid": False,  # Explicitly disable hybrid by default
+            "sparse_config": None,  # Explicitly disable sparse config
+            "sparse_vector_name": None,  # CRITICAL: Explicitly set to None in dense mode
         }
 
         # Configure for hybrid search if enabled
         if config.enable_sparse:
             kwargs["enable_hybrid"] = True
+            kwargs["sparse_vector_name"] = config.sparse_vector_name
             kwargs["sparse_doc_fn"] = self._default_sparse_fn
             kwargs["sparse_query_fn"] = self._default_sparse_fn
+            # Remove sparse_config=None when enabling hybrid
+            kwargs.pop("sparse_config", None)
 
         logger.info(
-            f"Creating Qdrant vector store for collection: {config.collection_name}"
+            f"Creating Qdrant vector store for collection: {config.collection_name}, "
+            f"kwargs keys: {list(kwargs.keys())}, enable_hybrid: {kwargs.get('enable_hybrid', 'NOT_SET')}"
         )
-        return LlamaQdrantStore(**kwargs)
+
+        # Create the vector store
+        vector_store = LlamaQdrantStore(**kwargs)
+
+        # Wrap the add method with logging using a proper wrapper approach
+        from functools import wraps
+        original_add = vector_store.add
+
+        @wraps(original_add)
+        def logged_add(nodes, *args, **add_kwargs):
+            logger.info(f"DEBUG: add() called with {len(nodes)} nodes")
+            logger.info(f"DEBUG: vector_store.dense_vector_name = {repr(vector_store.dense_vector_name)}")
+            logger.info(f"DEBUG: vector_store.sparse_vector_name = {repr(vector_store.sparse_vector_name)}")
+            logger.info(f"DEBUG: vector_store.enable_hybrid = {vector_store.enable_hybrid}")
+
+            if nodes:
+                first_node = nodes[0]
+                embedding = first_node.get_embedding() if hasattr(first_node, 'get_embedding') else None
+                logger.info(f"DEBUG: First node embedding type: {type(embedding)}, len: {len(embedding) if embedding else 0}")
+                if embedding and len(embedding) > 0:
+                    logger.info(f"DEBUG: First node embedding preview: {embedding[:5]}")
+
+                    # Manually build what _build_points would create to see the structure
+                    test_vector_dict = {vector_store.dense_vector_name: embedding}
+                    logger.info(f"DEBUG: Test vector dict keys: {list(test_vector_dict.keys())}")
+                    logger.info(f"DEBUG: Test vector dict['{vector_store.dense_vector_name}'] len: {len(test_vector_dict[vector_store.dense_vector_name])}")
+                else:
+                    logger.error(f"DEBUG: First node has NO or EMPTY embedding!")
+
+            # Call original and catch the result
+            try:
+                result = original_add(nodes, *args, **add_kwargs)
+                logger.info(f"DEBUG: add() completed successfully")
+                return result
+            except Exception as e:
+                logger.error(f"DEBUG: add() failed with error: {type(e).__name__}: {str(e)[:200]}")
+                raise
+
+        # Use object.__setattr__ to bypass Pydantic's field validation
+        object.__setattr__(vector_store, 'add', logged_add)
+        return vector_store
 
     async def create_collection(
         self,
@@ -211,15 +264,25 @@ class QdrantVectorStore(VectorStoreProvider):
             term_counts = Counter(tokens)
 
             # Create vocabulary mapping (hash-based for simplicity)
-            indices = []
-            values = []
+            # Use a dict to merge duplicate indices (hash collisions)
+            index_to_value = {}
 
             for term, count in term_counts.items():
                 # Use hash as index (bounded to reasonable range)
                 idx = hash(term) % 30000
-                indices.append(idx)
                 # TF value (could be improved with TF-IDF)
-                values.append(float(count) / len(tokens))
+                tf_value = float(count) / len(tokens)
+
+                # If index already exists (hash collision), sum the values
+                if idx in index_to_value:
+                    index_to_value[idx] += tf_value
+                else:
+                    index_to_value[idx] = tf_value
+
+            # Convert to sorted lists (Qdrant requires sorted indices)
+            sorted_items = sorted(index_to_value.items())
+            indices = [idx for idx, _ in sorted_items]
+            values = [val for _, val in sorted_items]
 
             return indices, values
 
@@ -233,6 +296,15 @@ class QdrantVectorStore(VectorStoreProvider):
         batch_values = []
         for i, single_text in enumerate(texts_to_process):
             indices, values = process_single_text(single_text)
+
+            # Check for duplicates
+            if len(indices) != len(set(indices)):
+                logger.warning(
+                    f"Sparse vector has duplicate indices! "
+                    f"Total indices: {len(indices)}, Unique: {len(set(indices))}, "
+                    f"Duplicates: {len(indices) - len(set(indices))}"
+                )
+
             batch_indices.append(indices)
             batch_values.append(values)
             if i == 0:  # Log first item

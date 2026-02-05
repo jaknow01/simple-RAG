@@ -42,8 +42,8 @@ class VectorStoreConfig:
 
     # Hybrid search settings
     enable_sparse: bool = True
-    sparse_vector_name: str = "sparse"
-    dense_vector_name: str = "dense"
+    sparse_vector_name: str = "text-sparse-new"  # Match LlamaIndex default
+    dense_vector_name: str = "text-dense"  # Match LlamaIndex default
 
     # Additional settings
     extra_params: dict[str, Any] = field(default_factory=dict)

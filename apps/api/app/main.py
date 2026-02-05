@@ -108,6 +108,30 @@ async def cleanup_stuck_jobs():
         # Don't raise - this shouldn't prevent app startup
 
 
+async def validate_parser_configuration():
+    """Validate parser service availability if enabled."""
+    from apps.api.app.adapters.parser import ParserAdapter
+    from apps.api.app.core.config import get_settings
+
+    settings = get_settings()
+
+    if settings.use_parser_service:
+        logger.info("Parser service mode enabled - checking connectivity...")
+        adapter = ParserAdapter()
+        is_healthy = await adapter.health_check()
+
+        if not is_healthy:
+            logger.error(
+                f"Parser service unavailable at {settings.parser_service_url}. "
+                f"Start the parser service or set USE_PARSER_SERVICE=false"
+            )
+            raise RuntimeError("Parser service unavailable but USE_PARSER_SERVICE=true")
+
+        logger.info(f"Parser service healthy at {settings.parser_service_url}")
+    else:
+        logger.info("Using LlamaIndex built-in readers (parser service disabled)")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan manager."""
@@ -122,6 +146,9 @@ async def lifespan(app: FastAPI):
 
     # Clean up stuck jobs from previous session
     await cleanup_stuck_jobs()
+
+    # Validate parser configuration
+    await validate_parser_configuration()
 
     # Create data directories
     Path(settings.data_dir).mkdir(parents=True, exist_ok=True)
