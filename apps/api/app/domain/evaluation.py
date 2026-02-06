@@ -24,6 +24,11 @@ class EvaluationMetrics(DomainModel):
     # Mean Reciprocal Rank
     mrr: float = Field(default=0.0, ge=0.0, le=1.0)
 
+    # Context Entity Recall@k: proportion of expected entities found in retrieved contexts
+    cer_at_3: float = Field(default=0.0, ge=0.0, le=1.0)
+    cer_at_5: float = Field(default=0.0, ge=0.0, le=1.0)
+    cer_at_10: float = Field(default=0.0, ge=0.0, le=1.0)
+
     # Average latency in milliseconds
     avg_latency_ms: float = Field(default=0.0, ge=0.0)
 

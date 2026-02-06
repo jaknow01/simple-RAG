@@ -456,6 +456,31 @@ export default function EvaluationDetailPage() {
                         </span>
                       </div>
                     </div>
+
+                    <h4 className="font-medium mt-4">Context Entity Recall</h4>
+                    <p className="text-xs text-muted-foreground mb-2">
+                      Measures how well retrieved contexts contain entities from expected answers
+                    </p>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-sm">
+                        <span>CER@3</span>
+                        <span className="font-medium">
+                          {(latestRunDetails.metrics.cer_at_3 * 100).toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-sm">
+                        <span>CER@5</span>
+                        <span className="font-medium">
+                          {(latestRunDetails.metrics.cer_at_5 * 100).toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-sm">
+                        <span>CER@10</span>
+                        <span className="font-medium">
+                          {(latestRunDetails.metrics.cer_at_10 * 100).toFixed(1)}%
+                        </span>
+                      </div>
+                    </div>
                   </div>
                   <div className="space-y-4">
                     <h4 className="font-medium">Performance</h4>

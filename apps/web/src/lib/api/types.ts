@@ -335,6 +335,9 @@ export interface EvaluationMetrics {
   hit_rate_at_5: number
   hit_rate_at_10: number
   mrr: number
+  cer_at_3: number
+  cer_at_5: number
+  cer_at_10: number
   avg_latency_ms: number
   total_queries: number
   avg_answer_similarity?: number

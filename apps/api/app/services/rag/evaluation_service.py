@@ -5,9 +5,11 @@ Computes retrieval metrics:
 - Recall@k: Proportion of relevant documents retrieved
 - HitRate@k: Proportion of queries with at least one relevant doc
 - MRR: Mean Reciprocal Rank
+- CER@k: Context Entity Recall at k
 """
 
 import logging
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -42,6 +44,11 @@ class QuestionResult:
     generated_answer: str | None = None
     expected_answer: str | None = None
     answer_similarity: float | None = None  # Cosine similarity (0-1)
+
+    # Entity recall fields (only set when expected_answer is provided)
+    expected_entities: set[str] = field(default_factory=set)
+    retrieved_entities: list[set[str]] = field(default_factory=list)  # Entities per retrieved doc
+    entity_recall: float = 0.0  # Proportion of expected entities found across all retrieved docs
 
 
 @dataclass
@@ -263,6 +270,28 @@ class EvaluationService:
                 reciprocal_rank = 1.0 / rank
                 break
 
+        # Entity recall: extract entities from expected answer and retrieved contexts
+        expected_entities: set[str] = set()
+        retrieved_entities: list[set[str]] = []
+        entity_recall = 0.0
+
+        if question.expected_answer:
+            # Extract entities from expected answer
+            expected_entities = self._extract_entities(question.expected_answer)
+
+            # Extract entities from each retrieved document
+            for node in result.nodes:
+                node_text = node.node.get_content()
+                node_entities = self._extract_entities(node_text)
+                retrieved_entities.append(node_entities)
+
+            # Compute entity recall: proportion of expected entities found in any retrieved doc
+            if expected_entities:
+                all_retrieved_entities = set().union(*retrieved_entities) if retrieved_entities else set()
+                entity_recall = len(expected_entities & all_retrieved_entities) / len(expected_entities)
+                logger.debug(f"Entity recall: {entity_recall:.2f} "
+                           f"(found {len(expected_entities & all_retrieved_entities)}/{len(expected_entities)} entities)")
+
         return QuestionResult(
             question=question.question,
             expected_sources=question.expected_sources,
@@ -275,6 +304,9 @@ class EvaluationService:
             generated_answer=generated_answer,
             expected_answer=question.expected_answer,
             answer_similarity=answer_similarity,
+            expected_entities=expected_entities,
+            retrieved_entities=retrieved_entities,
+            entity_recall=entity_recall,
         )
 
     def _extract_source_id(self, metadata: dict[str, Any]) -> str:
@@ -291,6 +323,57 @@ class EvaluationService:
 
         # Fallback to node_id or hash
         return metadata.get("node_id", str(hash(str(metadata))))
+
+    def _extract_entities(self, text: str) -> set[str]:
+        """
+        Extract entities from text using pattern-based approach.
+
+        Extracts:
+        - Capitalized words/phrases (named entities)
+        - Numbers and dates
+        - Technical terms and acronyms
+
+        Args:
+            text: Text to extract entities from
+
+        Returns:
+            Set of normalized entity strings
+        """
+        if not text:
+            return set()
+
+        entities = set()
+
+        # Extract capitalized words/phrases (potential named entities)
+        # Matches sequences of capitalized words
+        capitalized_pattern = r'\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b'
+        for match in re.finditer(capitalized_pattern, text):
+            entity = match.group(0)
+            # Filter out common words that are capitalized
+            if entity.lower() not in {'the', 'a', 'an', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by'}:
+                entities.add(entity.lower())
+
+        # Extract acronyms (2+ uppercase letters)
+        acronym_pattern = r'\b[A-Z]{2,}\b'
+        for match in re.finditer(acronym_pattern, text):
+            entities.add(match.group(0).lower())
+
+        # Extract numbers (including decimals)
+        number_pattern = r'\b\d+(?:\.\d+)?\b'
+        for match in re.finditer(number_pattern, text):
+            entities.add(match.group(0))
+
+        # Extract quoted terms (potential technical terms or specific references)
+        quoted_pattern = r'"([^"]+)"'
+        for match in re.finditer(quoted_pattern, text):
+            entities.add(match.group(1).lower())
+
+        # Extract hyphenated technical terms
+        technical_pattern = r'\b[a-z]+-[a-z]+(?:-[a-z]+)*\b'
+        for match in re.finditer(technical_pattern, text.lower()):
+            entities.add(match.group(0))
+
+        return entities
 
     async def _compute_answer_similarity(
         self,
@@ -356,17 +439,21 @@ class EvaluationService:
         for k in k_values:
             recall_at_k = self._compute_recall_at_k(results, k)
             hit_rate_at_k = self._compute_hit_rate_at_k(results, k)
+            cer_at_k = self._compute_cer_at_k(results, k)
 
             # Set the appropriate metric field
             if k == 3:
                 metrics.recall_at_3 = recall_at_k
                 metrics.hit_rate_at_3 = hit_rate_at_k
+                metrics.cer_at_3 = cer_at_k
             elif k == 5:
                 metrics.recall_at_5 = recall_at_k
                 metrics.hit_rate_at_5 = hit_rate_at_k
+                metrics.cer_at_5 = cer_at_k
             elif k == 10:
                 metrics.recall_at_10 = recall_at_k
                 metrics.hit_rate_at_10 = hit_rate_at_k
+                metrics.cer_at_10 = cer_at_k
 
         # Compute MRR
         metrics.mrr = self._compute_mrr(results)
@@ -427,6 +514,48 @@ class EvaluationService:
         """Compute Mean Reciprocal Rank."""
         total_rr = sum(r.reciprocal_rank for r in results)
         return total_rr / len(results) if results else 0.0
+
+    def _compute_cer_at_k(
+        self,
+        results: list[QuestionResult],
+        k: int,
+    ) -> float:
+        """
+        Compute Context Entity Recall@k.
+
+        Measures the proportion of expected entities found in the top-k retrieved contexts.
+        Only computed for questions with expected_answer.
+
+        Args:
+            results: List of per-question results
+            k: Number of top documents to consider
+
+        Returns:
+            Average CER@k across all questions with expected answers
+        """
+        total_cer = 0.0
+        questions_with_entities = 0
+
+        for result in results:
+            # Only compute for questions with expected entities
+            if not result.expected_entities:
+                continue
+
+            questions_with_entities += 1
+
+            # Get entities from top-k retrieved documents
+            retrieved_entities_at_k = result.retrieved_entities[:k]
+            if not retrieved_entities_at_k:
+                continue
+
+            # Union of all entities in top-k documents
+            all_entities_at_k = set().union(*retrieved_entities_at_k)
+
+            # Compute recall
+            cer = len(result.expected_entities & all_entities_at_k) / len(result.expected_entities)
+            total_cer += cer
+
+        return total_cer / questions_with_entities if questions_with_entities > 0 else 0.0
 
     async def compare_indexes(
         self,
