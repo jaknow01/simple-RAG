@@ -36,6 +36,7 @@ import {
   Layers,
 } from "lucide-react"
 import { formatDate } from "@/lib/utils"
+import { IdDisplay } from "@/components/id-display"
 
 const statusColors: Record<EvaluationStatus, "default" | "secondary" | "success" | "destructive" | "warning"> = {
   pending: "secondary",
@@ -149,6 +150,9 @@ export default function EvaluationDetailPage() {
             {evalSet.description && (
               <p className="text-muted-foreground">{evalSet.description}</p>
             )}
+            <div className="mt-1">
+              <IdDisplay id={evalSet.id} truncateLength={12} />
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-2">

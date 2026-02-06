@@ -30,6 +30,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Separator } from "@/components/ui/separator"
 import { useToast } from "@/hooks/use-toast"
 import { ArrowLeft, Save, Lock } from "lucide-react"
+import { IdDisplay } from "@/components/id-display"
 
 export default function ConfigDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -139,6 +140,9 @@ export default function ConfigDetailPage() {
             {config.description && (
               <p className="text-muted-foreground">{config.description}</p>
             )}
+            <div className="mt-1">
+              <IdDisplay id={config.id} truncateLength={12} />
+            </div>
           </div>
         </div>
         {config.is_mutable && (

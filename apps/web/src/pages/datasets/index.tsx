@@ -35,6 +35,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import { Plus, Database, FileText, Trash2 } from "lucide-react"
 import { formatBytes, formatDate } from "@/lib/utils"
+import { IdDisplay } from "@/components/id-display"
 
 export default function DatasetsPage() {
   const [open, setOpen] = useState(false)
@@ -190,6 +191,7 @@ export default function DatasetsPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
+                  <TableHead>ID</TableHead>
                   <TableHead>Documents</TableHead>
                   <TableHead>Size</TableHead>
                   <TableHead>Created</TableHead>
@@ -212,6 +214,9 @@ export default function DatasetsPage() {
                           {dataset.description}
                         </p>
                       )}
+                    </TableCell>
+                    <TableCell>
+                      <IdDisplay id={dataset.id} />
                     </TableCell>
                     <TableCell>{dataset.document_count}</TableCell>
                     <TableCell>{formatBytes(dataset.total_size_bytes)}</TableCell>

@@ -36,6 +36,7 @@ import {
   Layers,
 } from "lucide-react"
 import { formatDate } from "@/lib/utils"
+import { IdDisplay } from "@/components/id-display"
 import { useState } from "react"
 
 const statusColors: Record<IndexStatus, "default" | "secondary" | "success" | "destructive" | "warning"> = {
@@ -160,6 +161,9 @@ export default function IndexDetailPage() {
             {index.description && (
               <p className="text-muted-foreground">{index.description}</p>
             )}
+            <div className="mt-1">
+              <IdDisplay id={index.id} truncateLength={12} />
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-2">

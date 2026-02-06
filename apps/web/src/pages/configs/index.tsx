@@ -42,6 +42,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import { Plus, Settings, MoreHorizontal, Trash2, Copy, Edit } from "lucide-react"
 import { formatDate } from "@/lib/utils"
+import { IdDisplay } from "@/components/id-display"
 
 export default function ConfigsPage() {
   const [open, setOpen] = useState(false)
@@ -224,6 +225,7 @@ export default function ConfigsPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
+                  <TableHead>ID</TableHead>
                   <TableHead>Chunking</TableHead>
                   <TableHead>Embedding</TableHead>
                   <TableHead>Retrieval</TableHead>
@@ -248,6 +250,9 @@ export default function ConfigsPage() {
                           {config.description}
                         </p>
                       )}
+                    </TableCell>
+                    <TableCell>
+                      <IdDisplay id={config.id} />
                     </TableCell>
                     <TableCell>
                       <Badge variant="outline">{config.chunking_strategy}</Badge>

@@ -32,6 +32,7 @@ import {
   RefreshCw,
 } from "lucide-react"
 import { formatDate } from "@/lib/utils"
+import { IdDisplay } from "@/components/id-display"
 
 const statusColors: Record<JobStatus, "default" | "secondary" | "success" | "destructive" | "warning"> = {
   pending: "secondary",
@@ -332,6 +333,7 @@ function JobsTable({ jobs, onCancel, onRetry }: JobsTableProps) {
       <TableHeader>
         <TableRow>
           <TableHead>Type</TableHead>
+          <TableHead>ID</TableHead>
           <TableHead>Status</TableHead>
           <TableHead>Progress</TableHead>
           <TableHead>Created</TableHead>
@@ -344,6 +346,9 @@ function JobsTable({ jobs, onCancel, onRetry }: JobsTableProps) {
           <TableRow key={job.id}>
             <TableCell className="font-medium">
               {jobTypeLabels[job.job_type]}
+            </TableCell>
+            <TableCell>
+              <IdDisplay id={job.id} />
             </TableCell>
             <TableCell>
               <div className="flex items-center gap-2">

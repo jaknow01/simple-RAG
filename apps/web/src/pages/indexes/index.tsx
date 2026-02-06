@@ -49,6 +49,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import { Plus, Layers, MoreHorizontal, Trash2, Play, Search } from "lucide-react"
 import { formatDate } from "@/lib/utils"
+import { IdDisplay } from "@/components/id-display"
 
 const statusColors: Record<IndexStatus, "default" | "secondary" | "success" | "destructive" | "warning"> = {
   pending: "secondary",
@@ -280,6 +281,7 @@ export default function IndexesPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
+                  <TableHead>ID</TableHead>
                   <TableHead>Dataset</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Chunks</TableHead>
@@ -303,6 +305,9 @@ export default function IndexesPage() {
                           {index.description}
                         </p>
                       )}
+                    </TableCell>
+                    <TableCell>
+                      <IdDisplay id={index.id} />
                     </TableCell>
                     <TableCell>{index.dataset_name}</TableCell>
                     <TableCell>

@@ -42,6 +42,7 @@ import {
   RefreshCw,
 } from "lucide-react"
 import { formatBytes, formatDate } from "@/lib/utils"
+import { IdDisplay } from "@/components/id-display"
 
 const statusColors: Record<DocumentStatus, "default" | "secondary" | "success" | "destructive" | "warning"> = {
   pending: "secondary",
@@ -204,6 +205,9 @@ export default function DatasetDetailPage() {
             {dataset.description && (
               <p className="text-muted-foreground">{dataset.description}</p>
             )}
+            <div className="mt-1">
+              <IdDisplay id={dataset.id} truncateLength={12} />
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-2">

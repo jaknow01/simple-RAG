@@ -57,6 +57,7 @@ import {
   Eye,
 } from "lucide-react"
 import { formatDate } from "@/lib/utils"
+import { IdDisplay } from "@/components/id-display"
 
 const statusColors: Record<EvaluationStatus, "default" | "secondary" | "success" | "destructive" | "warning"> = {
   pending: "secondary",
@@ -527,6 +528,7 @@ export default function EvaluationsPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
+                  <TableHead>ID</TableHead>
                   <TableHead>Target Index</TableHead>
                   <TableHead>Questions</TableHead>
                   <TableHead>Created</TableHead>
@@ -549,6 +551,9 @@ export default function EvaluationsPage() {
                           {evalSet.description}
                         </p>
                       )}
+                    </TableCell>
+                    <TableCell>
+                      <IdDisplay id={evalSet.id} />
                     </TableCell>
                     <TableCell>
                       {evalSet.metadata?.created_with_index_name || "-"}
