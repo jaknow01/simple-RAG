@@ -298,6 +298,21 @@ export default function ConfigDetailPage() {
                 />
               </div>
 
+              {form.watch("embedding.provider") === "local" && (
+                <div className="space-y-2">
+                  <Label htmlFor="embedding-ollama-url">Ollama Server URL</Label>
+                  <Input
+                    id="embedding-ollama-url"
+                    {...form.register("embedding.ollama_url")}
+                    disabled={!config.is_mutable}
+                    placeholder="http://localhost:11434"
+                  />
+                  <p className="text-sm text-muted-foreground">
+                    Enter the URL where your Ollama server is running (required for local embeddings)
+                  </p>
+                </div>
+              )}
+
               <div className="space-y-2">
                 <Label htmlFor="embedding-model">Model Name</Label>
                 <Input
@@ -307,7 +322,7 @@ export default function ConfigDetailPage() {
                   placeholder="text-embedding-3-small"
                 />
                 <p className="text-sm text-muted-foreground">
-                  OpenAI: text-embedding-3-small, text-embedding-3-large, text-embedding-ada-002
+                  OpenAI: text-embedding-3-small, text-embedding-3-large. Local: nomic-embed-text, mxbai-embed-large
                 </p>
               </div>
 

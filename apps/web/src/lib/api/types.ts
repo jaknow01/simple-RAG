@@ -140,6 +140,7 @@ export interface EmbeddingConfig {
   model_name: string
   dimensions?: number
   batch_size: number
+  ollama_url?: string
 }
 
 export interface RetrievalConfig {

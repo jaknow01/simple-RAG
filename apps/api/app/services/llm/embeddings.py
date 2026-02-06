@@ -110,17 +110,31 @@ class EmbeddingModelFactory:
 
     @staticmethod
     def _create_local(config: EmbeddingConfig) -> BaseEmbedding:
-        """Create local embedding model (uses HuggingFace with local model)."""
-        from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+        """Create local embedding model (using Ollama)."""
+        try:
+            from llama_index.embeddings.ollama import OllamaEmbedding
+        except ImportError:
+            raise ImportError(
+                "llama-index-embeddings-ollama is required for local models. "
+                "Install with: pip install llama-index-embeddings-ollama"
+            )
 
-        # For local models, we use HuggingFace with trust_remote_code
+        # Use ollama_url from config, with fallback to environment variable
+        import os
+        ollama_url = config.ollama_url or os.getenv("OLLAMA_URL", "http://localhost:11434")
+
+        if not ollama_url:
+            raise ValueError(
+                "Ollama URL not configured. Provide ollama_url in config or set OLLAMA_URL environment variable."
+            )
+
         kwargs: dict[str, Any] = {
             "model_name": config.model_name,
-            "trust_remote_code": True,
+            "base_url": ollama_url,
         }
 
-        logger.info(f"Creating local embedding model: {config.model_name}")
-        return HuggingFaceEmbedding(**kwargs)
+        logger.info(f"Creating local embedding model via Ollama at {ollama_url}: {config.model_name}")
+        return OllamaEmbedding(**kwargs)
 
 
 def get_embedding_model(config: EmbeddingConfig | None = None) -> BaseEmbedding:

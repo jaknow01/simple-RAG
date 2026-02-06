@@ -55,6 +55,10 @@ class EmbeddingConfig(DomainModel):
     model_name: str | None = Field(default=None)
     dimensions: int | None = Field(default=None, ge=64, le=4096)
     batch_size: int = Field(default=100, ge=1, le=1000)
+    ollama_url: str | None = Field(
+        default=None,
+        description="URL for Ollama server (required when provider is 'local')"
+    )
 
     @model_validator(mode='after')
     def set_defaults_from_settings(self):
@@ -71,6 +75,16 @@ class EmbeddingConfig(DomainModel):
             self.model_name = settings.default_embedding_model
         # Note: dimensions is automatically determined from the embedding model at runtime
 
+        return self
+
+    @model_validator(mode='after')
+    def validate_local_provider(self):
+        """Validate that ollama_url is provided when using local provider."""
+        if self.provider == EmbeddingProvider.LOCAL and not self.ollama_url:
+            raise ValueError(
+                "ollama_url is required when provider is 'local'. "
+                "Please provide the URL of your Ollama server (e.g., http://localhost:11434)"
+            )
         return self
 
 
