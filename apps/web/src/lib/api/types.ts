@@ -31,7 +31,7 @@ export type JobType = "index_build" | "document_parse" | "evaluation_run" | "dat
 export type ChunkingStrategy = "token" | "sentence" | "semantic" | "fixed"
 export type EmbeddingProvider = "openai" | "huggingface" | "local"
 export type RetrievalMode = "dense" | "sparse" | "hybrid"
-export type LLMProvider = "openai" | "anthropic" | "local"
+export type LLMProvider = "openai" | "google" | "anthropic" | "local"
 
 // ============== Health ==============
 
@@ -156,6 +156,7 @@ export interface LLMConfig {
   model_name: string
   temperature: number
   max_tokens: number
+  ollama_url?: string
 }
 
 export interface RAGConfig {

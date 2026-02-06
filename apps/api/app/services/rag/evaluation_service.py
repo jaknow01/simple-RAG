@@ -225,6 +225,12 @@ class EvaluationService:
         retrieved_sources = []
         retrieved_scores = []
 
+        # DEBUG: Log first node metadata
+        if result.nodes:
+            first_node_metadata = result.nodes[0].node.metadata
+            logger.info(f"DEBUG: First node metadata keys: {list(first_node_metadata.keys())}")
+            logger.info(f"DEBUG: First node metadata: {first_node_metadata}")
+
         for node in result.nodes:
             # Try to get source identifier from metadata
             source = self._extract_source_id(node.node.metadata)
@@ -234,6 +240,12 @@ class EvaluationService:
         # Compute metrics for this question
         expected_set = set(question.expected_sources)
         retrieved_set = set(retrieved_sources)
+
+        # DEBUG: Log source comparison for first few questions
+        logger.info(f"DEBUG: Question: {question.question[:50]}...")
+        logger.info(f"DEBUG: Expected sources: {list(expected_set)[:3]}")
+        logger.info(f"DEBUG: Retrieved sources: {list(retrieved_set)[:3]}")
+        logger.info(f"DEBUG: Intersection: {list(expected_set & retrieved_set)}")
 
         # Hit: at least one expected source in retrieved
         is_hit = bool(expected_set & retrieved_set)
@@ -270,9 +282,10 @@ class EvaluationService:
         Extract source identifier from node metadata.
 
         Tries common metadata fields for source identification.
+        Prioritizes human-readable filenames over UUIDs.
         """
-        # Try common source fields
-        for field in ["document_id", "source", "filename", "file_name", "doc_id"]:
+        # Try common source fields - prioritize filenames over UUIDs
+        for field in ["source", "filename", "file_name", "document_id", "doc_id"]:
             if field in metadata:
                 return str(metadata[field])
 

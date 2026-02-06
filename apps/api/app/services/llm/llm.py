@@ -129,8 +129,14 @@ class LLMProvider:
                 "Install with: pip install llama-index-llms-ollama"
             )
 
+        # Use ollama_url from config, with fallback to environment variable
         import os
-        ollama_url = os.getenv("OLLAMA_URL", "http://localhost:11434")
+        ollama_url = config.ollama_url or os.getenv("OLLAMA_URL", "http://localhost:11434")
+
+        if not ollama_url:
+            raise ValueError(
+                "Ollama URL not configured. Provide ollama_url in config or set OLLAMA_URL environment variable."
+            )
 
         kwargs: dict[str, Any] = {
             "model": config.model_name,
@@ -138,7 +144,7 @@ class LLMProvider:
             "base_url": ollama_url,
         }
 
-        logger.info(f"Creating local LLM via Ollama: {config.model_name}")
+        logger.info(f"Creating local LLM via Ollama at {ollama_url}: {config.model_name}")
         return Ollama(**kwargs)
 
 
@@ -207,12 +213,14 @@ LLM_PRESETS: dict[str, LLMConfig] = {
         model_name="llama3:8b",
         temperature=0.1,
         max_tokens=4096,
+        ollama_url="http://localhost:11434",
     ),
     "mistral-7b": LLMConfig(
         provider="local",
         model_name="mistral:7b",
         temperature=0.1,
         max_tokens=4096,
+        ollama_url="http://localhost:11434",
     ),
 }
 

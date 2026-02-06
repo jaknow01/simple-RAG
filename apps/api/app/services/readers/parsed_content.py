@@ -58,7 +58,10 @@ class ParsedContentReader(BaseReader):
         # Convert to Document objects
         documents = []
         base_metadata = extra_info or {}
-        base_metadata["source"] = parsed_data.get("filename", "unknown")
+        # Only set source if not already provided in extra_info
+        # extra_info["source"] contains the original filename without UUID prefix
+        if "source" not in base_metadata:
+            base_metadata["source"] = parsed_data.get("filename", "unknown")
         base_metadata["document_id"] = parsed_data.get("document_id", "unknown")
         base_metadata["page_count"] = parsed_data.get("page_count", 0)
         base_metadata["loaded_from_cache"] = True

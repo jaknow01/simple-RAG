@@ -443,6 +443,21 @@ export default function ConfigDetailPage() {
                 />
               </div>
 
+              {form.watch("llm.provider") === "local" && (
+                <div className="space-y-2">
+                  <Label htmlFor="ollama-url">Ollama Server URL</Label>
+                  <Input
+                    id="ollama-url"
+                    {...form.register("llm.ollama_url")}
+                    disabled={!config.is_mutable}
+                    placeholder="http://localhost:11434"
+                  />
+                  <p className="text-sm text-muted-foreground">
+                    Enter the URL where your Ollama server is running (required for local LLM)
+                  </p>
+                </div>
+              )}
+
               <div className="space-y-2">
                 <Label htmlFor="llm-model">Model Name</Label>
                 <Input
@@ -452,7 +467,7 @@ export default function ConfigDetailPage() {
                   placeholder="gpt-4o-mini"
                 />
                 <p className="text-sm text-muted-foreground">
-                  OpenAI: gpt-4o, gpt-4o-mini, gpt-4-turbo. Anthropic: claude-3-opus, claude-3-sonnet
+                  OpenAI: gpt-4o, gpt-4o-mini, gpt-4-turbo. Anthropic: claude-3-opus, claude-3-sonnet. Local: llama3:8b, mistral:7b
                 </p>
               </div>
 

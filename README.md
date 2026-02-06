@@ -45,7 +45,51 @@ Building this project involved a rigorous process of **AI Steering**:
 * **Multi-format Ingestion:** Support for SQL databases (structured) and PDFs (unstructured).
 * **Granular RAG Tuning:** Interface for adjusting chunk sizes, overlap, and similarity thresholds.
 * **Flexible Document Parsing:** Choose between lightweight built-in readers or advanced OCR-based parsing.
-* **Fully Containerized:**
+* **Fully Containerized:** All services (frontend, backend, database, vector store) run in Docker containers for easy deployment.
+
+---
+
+## Quick Start
+
+### Prerequisites
+- Docker and Docker Compose
+- 8GB+ RAM (16GB recommended)
+- API keys for embedding/LLM providers (OpenAI, Google, etc.)
+
+### Launch the Platform
+
+```bash
+# Clone repository
+git clone <repository-url>
+cd simple-RAG
+
+# Configure API keys
+cp .env.example .env
+nano .env  # Add your OPENAI_API_KEY or GOOGLE_API_KEY
+
+# Start all services
+docker compose up -d
+
+# Wait for services to be healthy (~30 seconds)
+docker compose ps
+
+# Access the application
+open http://localhost:3000
+```
+
+**That's it!** The platform is now running with:
+- Frontend UI at http://localhost:3000
+- Backend API at http://localhost:8080
+- API Documentation at http://localhost:8080/docs
+
+### Next Steps
+1. Create a Dataset and upload documents
+2. Create a Configuration (choose embedding model, chunking strategy, LLM)
+3. Build an Index
+4. Query your data in the Chat interface
+5. Evaluate performance with custom test questions
+
+For detailed documentation, see `docs/README.md`
 
 ---
 

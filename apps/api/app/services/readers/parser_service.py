@@ -155,7 +155,10 @@ class ParserServiceReader(BaseReader):
         # Convert chunks to LlamaIndex Documents
         documents = []
         base_metadata = extra_info or {}
-        base_metadata["source"] = filename
+        # Only set source if not already provided in extra_info
+        # extra_info["source"] contains the original filename without UUID prefix
+        if "source" not in base_metadata:
+            base_metadata["source"] = filename
         base_metadata["document_id"] = document_id
         base_metadata["page_count"] = result.page_count
 

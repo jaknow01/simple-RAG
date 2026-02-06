@@ -101,6 +101,10 @@ class LLMConfig(DomainModel):
     model_name: str | None = Field(default=None)
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     max_tokens: int = Field(default=1024, ge=1, le=128000)
+    ollama_url: str | None = Field(
+        default=None,
+        description="URL for Ollama server (required when provider is 'local')"
+    )
 
     @model_validator(mode='after')
     def set_defaults_from_settings(self):
@@ -114,6 +118,16 @@ class LLMConfig(DomainModel):
         if self.model_name is None:
             self.model_name = settings.default_llm_model
 
+        return self
+
+    @model_validator(mode='after')
+    def validate_local_provider(self):
+        """Validate that ollama_url is provided when using local provider."""
+        if self.provider == "local" and not self.ollama_url:
+            raise ValueError(
+                "ollama_url is required when provider is 'local'. "
+                "Please provide the URL of your Ollama server (e.g., http://localhost:11434)"
+            )
         return self
 
 
